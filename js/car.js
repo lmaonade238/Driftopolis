@@ -58,7 +58,7 @@ export function buildCarMesh(color, isPlayer = false) {
     wheels.push(m);
     if (z > 0) fronts.push(hub);
   }
-  g.userData = { wheels, fronts };
+  g.userData = { wheels, fronts, bodyMat };
   return g;
 }
 

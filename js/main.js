@@ -1,0 +1,133 @@
+// Entry point: renderer, scene, sun, chase camera, input and the game loop.
+import * as THREE from 'three';
+import { SUN_DIR, SKY_COLOR, FOG_NEAR, FOG_FAR } from './config.js';
+import { World } from './world.js';
+import { PlayerCar } from './car.js';
+import { Traffic } from './traffic.js';
+import { Speedometer } from './hud.js';
+
+// --- renderer -------------------------------------------------------------
+const canvas = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+
+// --- scene, sky, fog ------------------------------------------------------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(SKY_COLOR);
+scene.fog = new THREE.Fog(SKY_COLOR, FOG_NEAR, FOG_FAR);
+
+// --- sun: always daytime, from the east at a 9 am angle (~40 deg elevation)
+const sun = new THREE.DirectionalLight(0xfff2dd, 2.6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -110;
+sun.shadow.camera.right = 110;
+sun.shadow.camera.top = 110;
+sun.shadow.camera.bottom = -110;
+sun.shadow.camera.near = 20;
+sun.shadow.camera.far = 420;
+sun.shadow.bias = -0.0004;
+scene.add(sun);
+scene.add(sun.target);
+
+// soft sky/ground bounce fill so shadows stay readable
+const hemi = new THREE.HemisphereLight(0xcfe4f7, 0x6f7a68, 0.75);
+scene.add(hemi);
+
+// --- game objects ---------------------------------------------------------
+const world = new World(scene);
+const car = new PlayerCar(scene);
+const traffic = new Traffic(scene);
+const speedo = new Speedometer(document.getElementById('speedoCanvas'));
+
+// --- chase camera ---------------------------------------------------------
+const cam = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 700);
+cam.position.set(car.pos.x - 10, 4.2, car.pos.z);
+const camTarget = new THREE.Vector3();
+const lookTarget = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
+
+// --- input ----------------------------------------------------------------
+const keys = Object.create(null);
+const BLOCKED = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+window.addEventListener('keydown', (e) => {
+  keys[e.code] = true;
+  if (BLOCKED.has(e.code)) e.preventDefault();
+});
+window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+function readInput() {
+  return {
+    up: !!(keys.KeyW || keys.ArrowUp),
+    down: !!(keys.KeyS || keys.ArrowDown),
+    left: !!(keys.KeyA || keys.ArrowLeft),
+    right: !!(keys.KeyD || keys.ArrowRight),
+    hb: !!keys.Space,
+  };
+}
+
+// Player is indestructible and AI cars yield, but keep a physical separation
+// so the player cannot drive through traffic.
+const PUSH_R = 4.2;
+function separateFromTraffic() {
+  for (const c of traffic.cars) {
+    if (!c.active) continue;
+    const dx = car.pos.x - c.mesh.position.x;
+    const dz = car.pos.z - c.mesh.position.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > PUSH_R * PUSH_R || d2 < 1e-6) continue;
+    const d = Math.sqrt(d2);
+    car.pos.x += (dx / d) * (PUSH_R - d);
+    car.pos.z += (dz / d) * (PUSH_R - d);
+  }
+}
+
+window.addEventListener('resize', () => {
+  cam.aspect = window.innerWidth / window.innerHeight;
+  cam.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Warm the chunks the player starts in before the first frame.
+world.update(car.pos.x, car.pos.z);
+
+let simTime = 0; // simulation clock for traffic lights and AI
+let last = performance.now();
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  simTime += dt;
+
+  world.update(car.pos.x, car.pos.z);       // stream chunks around the car
+  car.update(dt, readInput());
+  car.collideBuildings(world.aabbs);
+  separateFromTraffic();
+  world.updateLights(simTime);
+  traffic.update(dt, simTime, car.pos.x, car.pos.z, car.pos);
+
+  // Sun tracks the car so the shadow map stays crisp wherever we drive.
+  sun.position.set(
+    car.pos.x + SUN_DIR[0] * 170,
+    SUN_DIR[1] * 170,
+    car.pos.z + SUN_DIR[2] * 170,
+  );
+  sun.target.position.set(car.pos.x, 0, car.pos.z);
+
+  // Smooth chase camera behind the car.
+  const fwd = car.forward(_fwd);
+  camTarget.set(car.pos.x - fwd.x * 9.5, 4.2, car.pos.z - fwd.z * 9.5);
+  cam.position.lerp(camTarget, 1 - Math.exp(-6 * dt));
+  lookTarget.set(car.pos.x + fwd.x * 5, 1.4, car.pos.z + fwd.z * 5);
+  cam.lookAt(lookTarget);
+
+  speedo.draw(car.speed());
+  renderer.render(scene, cam);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
