@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>City Drift — Browser Racing Simulator</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud">
+    <div id="help">
+      <h1>City Drift</h1>
+      <div class="row"><b>W / S</b><span>throttle / brake &amp; reverse</span></div>
+      <div class="row"><b>A / D</b><span>steer</span></div>
+      <div class="row"><b>Space</b><span>handbrake (drift)</span></div>
+      <div class="row"><b>U</b><span>toggle km/h &harr; mph</span></div>
+      <div class="hint">or click the speedometer to switch units</div>
+    </div>
+    <div id="speedo" title="Click to switch km/h / mph">
+      <canvas id="speedoCanvas" width="260" height="260"></canvas>
+    </div>
+    <div id="toast"></div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
