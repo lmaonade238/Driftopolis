@@ -1,0 +1,281 @@
+// Infinite city: chunk-streamed road grid, intersections with crosswalks,
+// traffic lights, buildings (with collision AABBs) and trees. Deterministic
+// per-chunk seeding so chunks look identical when revisited.
+import * as THREE from 'three';
+import { BLOCK, ROAD_HALF, CHUNK_RADIUS, LIGHT_CYCLE, LIGHT_PERIOD } from './config.js';
+import {
+  makeRoadTexture, makeIntersectionTexture, makeFacadeTexture, makeSidewalkTexture,
+} from './textures.js';
+
+const ROAD_LEN = BLOCK - 2 * ROAD_HALF;      // road strip between intersections
+const SIDEWALK = 52;                          // block interior slab (64 - 2*6)
+const BUILD_ZONE = 44;                        // buildings kept inside a 44x44 core
+
+// ------------------------------------------------------------------ rng
+function mulberry32(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 42967296;
+  };
+}
+
+// ------------------------------------------------------- shared resources
+const tex = {
+  road: makeRoadTexture(),
+  inter: makeIntersectionTexture(),
+  sidewalk: makeSidewalkTexture(),
+  facades: [makeFacadeTexture(6, 8), makeFacadeTexture(5, 6), makeFacadeTexture(8, 10)],
+};
+
+const geo = {
+  road: new THREE.PlaneGeometry(ROAD_LEN, ROAD_HALF * 2).rotateX(-Math.PI / 2),
+  inter: new THREE.PlaneGeometry(ROAD_HALF * 2, ROAD_HALF * 2).rotateX(-Math.PI / 2),
+  sidewalk: new THREE.BoxGeometry(SIDEWALK, 0.12, SIDEWALK),
+  pole: new THREE.CylinderGeometry(0.09, 0.11, 5.6, 8),
+  head: new THREE.BoxGeometry(0.42, 1.5, 0.42),
+  bulb: new THREE.SphereGeometry(0.15, 10, 8),
+  trunk: new THREE.CylinderGeometry(0.16, 0.22, 1.7, 6),
+  canopy: new THREE.IcosahedronGeometry(1.45, 0),
+};
+
+const mat = {
+  road: new THREE.MeshStandardMaterial({ map: tex.road, roughness: 0.94 }),
+  inter: new THREE.MeshStandardMaterial({ map: tex.inter, roughness: 0.94 }),
+  sidewalk: new THREE.MeshStandardMaterial({ map: tex.sidewalk, roughness: 0.95 }),
+  roof: new THREE.MeshStandardMaterial({ color: 0x6d7076, roughness: 0.95 }),
+  pole: new THREE.MeshStandardMaterial({ color: 0x2c2f34, roughness: 0.6, metalness: 0.5 }),
+  trunk: new THREE.MeshStandardMaterial({ color: 0x5d4327, roughness: 0.95 }),
+  canopy: new THREE.MeshStandardMaterial({ color: 0x2e6b34, roughness: 0.9 }),
+};
+
+const BUILDING_TINTS = [0xe8e2d4, 0xd9c8a8, 0xc7ccd4, 0xb99a86, 0xa8b6c2, 0xcfd8c9, 0xe0c9b0];
+
+// ---------------------------------------------------- traffic light phase
+// Returns { x: 'g'|'y'|'r', z: 'g'|'y'|'r' } for grid intersection (ix, iz).
+export function lightStateAt(ix, iz, time) {
+  const hash = Math.abs((ix * 73856093) ^ (iz * 19349663)) % 997;
+  let p = (time + (hash / 997) * LIGHT_PERIOD) % LIGHT_PERIOD;
+  for (const seg of LIGHT_CYCLE) {
+    if (p < seg.dur) {
+      switch (seg.phase) {
+        case 'ns-green': return { x: 'r', z: 'g' };
+        case 'ns-yellow': return { x: 'r', z: 'y' };
+        case 'ew-green': return { x: 'g', z: 'r' };
+        case 'ew-yellow': return { x: 'y', z: 'r' };
+        default: return { x: 'r', z: 'r' };
+      }
+    }
+    p -= seg.dur;
+  }
+  return { x: 'r', z: 'r' };
+}
+
+const LIT = { g: 0x2ecc40, y: 0xffb70d, r: 0xe74c3c };
+const DARK = { g: 0x0f3316, y: 0x3a2e07, r: 0x3a1010 };
+
+// ------------------------------------------------------------------ world
+export class World {
+  constructor(scene) {
+    this.scene = scene;
+    this.chunks = new Map();       // key -> { group, aabbs, lights }
+    this.aabbs = [];               // building collision boxes (world space)
+    this.litIntersections = [];    // visual light registry
+  }
+
+  update(px, pz) {
+    const pcx = Math.floor(px / BLOCK);
+    const pcz = Math.floor(pz / BLOCK);
+    const R = CHUNK_RADIUS;
+    const keep = new Set();
+
+    for (let dx = -R; dx <= R; dx++) {
+      for (let dz = -R; dz <= R; dz++) {
+        const cx = pcx + dx, cz = pcz + dz;
+        const key = cx + ',' + cz;
+        keep.add(key);
+        if (!this.chunks.has(key)) this._build(cx, cz, key);
+      }
+    }
+    for (const [key, chunk] of this.chunks) {
+      if (!keep.has(key)) this._remove(key, chunk);
+    }
+  }
+
+  _remove(key, chunk) {
+    this.scene.remove(chunk.group);
+    for (const b of chunk.aabbs) {
+      const i = this.aabbs.indexOf(b);
+      if (i >= 0) this.aabbs.splice(i, 1);
+    }
+    for (const l of chunk.lights) {
+      const i = this.litIntersections.indexOf(l);
+      if (i >= 0) this.litIntersections.splice(i, 1);
+    }
+    chunk.group.traverse((o) => {
+      if (o.isMesh && o.userData.ownedGeo) o.geometry.dispose();
+      if (o.isMesh && o.userData.ownedMat) o.material.dispose();
+    });
+    this.chunks.delete(key);
+  }
+
+  _build(cx, cz, key) {
+    const rnd = mulberry32((cx * 341291 + cz * 8191) | 0);
+    const group = new THREE.Group();
+    const aabbs = [];
+    const lights = [];
+    const ox = cx * BLOCK, oz = cz * BLOCK;
+
+    // --- roads (strips between intersections) + corner intersection patch ---
+    const roadH = new THREE.Mesh(geo.road, mat.road);
+    roadH.position.set(ox + BLOCK / 2, 0.02, oz);
+    roadH.receiveShadow = true;
+    group.add(roadH);
+
+    const roadV = new THREE.Mesh(geo.road, mat.road);
+    roadV.rotation.y = Math.PI / 2;
+    roadV.position.set(ox, 0.02, oz + BLOCK / 2);
+    roadV.receiveShadow = true;
+    group.add(roadV);
+
+    const inter = new THREE.Mesh(geo.inter, mat.inter);
+    inter.position.set(ox, 0.03, oz);
+    inter.receiveShadow = true;
+    group.add(inter);
+
+    // --- sidewalk slab for the block interior ---
+    const walk = new THREE.Mesh(geo.sidewalk, mat.sidewalk);
+    walk.position.set(ox + BLOCK / 2, 0.06, oz + BLOCK / 2);
+    walk.receiveShadow = true;
+    group.add(walk);
+
+    // --- buildings inside the 44x44 core (2x2 quadrants, some vacant) ---
+    const coreMin = ox + (BLOCK - BUILD_ZONE) / 2; // = ox + 10
+    const half = BUILD_ZONE / 2;
+    for (let qx = 0; qx < 2; qx++) {
+      for (let qz = 0; qz < 2; qz++) {
+        if (rnd() < 0.15) continue; // vacant lot / plaza
+        const w = 13 + rnd() * 7;
+        const d = 13 + rnd() * 7;
+        const h = 8 + rnd() * rnd() * 46;
+        const qc = coreMin + qx * half + half / 2;
+        const qd = coreMin + qz * half + half / 2;
+        const bx = qc + (rnd() - 0.5) * (half - w);
+        const bz = qd + (rnd() - 0.5) * (half - d);
+
+        const facade = tex.facades[Math.floor(rnd() * tex.facades.length)].clone();
+        facade.needsUpdate = true;
+        facade.repeat.set(Math.max(1, Math.round(w / 7)), Math.max(1, Math.round(h / 9)));
+        const side = new THREE.MeshStandardMaterial({
+          map: facade, roughness: 0.85,
+          color: BUILDING_TINTS[Math.floor(rnd() * BUILDING_TINTS.length)],
+        });
+        const box = new THREE.Mesh(
+          new THREE.BoxGeometry(w, h, d),
+          [side, side, mat.roof, mat.roof, side, side],
+        );
+        box.position.set(bx, 0.12 + h / 2, bz);
+        box.castShadow = true;
+        box.receiveShadow = true;
+        box.userData.ownedGeo = true;
+        box.userData.ownedMat = true;
+        group.add(box);
+        aabbs.push({ minX: bx - w / 2, maxX: bx + w / 2, minZ: bz - d / 2, maxZ: bz + d / 2 });
+      }
+    }
+
+    // --- trees along the sidewalk ring (away from intersection corners) ---
+    for (let i = 0; i < 3; i++) {
+      const edge = Math.floor(rnd() * 4);
+      const treeInset = 8; // 2 m inside the slab edge (slab starts 6 m from road centerline)
+      const t = 12 + rnd() * (BLOCK - 24);
+      let tx, tz;
+      if (edge === 0) { tx = ox + t; tz = oz + treeInset; }
+      else if (edge === 1) { tx = ox + BLOCK - treeInset; tz = oz + t; }
+      else if (edge === 2) { tx = ox + t; tz = oz + BLOCK - treeInset; }
+      else { tx = ox + treeInset; tz = oz + t; }
+      const tree = new THREE.Group();
+      const trunk = new THREE.Mesh(geo.trunk, mat.trunk);
+      trunk.position.y = 0.85;
+      trunk.castShadow = true;
+      const canopy = new THREE.Mesh(geo.canopy, mat.canopy);
+      canopy.position.y = 2.5;
+      canopy.scale.setScalar(0.8 + rnd() * 0.6);
+      canopy.castShadow = true;
+      tree.add(trunk, canopy);
+      tree.position.set(tx, 0.12, tz);
+      group.add(tree);
+    }
+
+    // --- traffic lights: two poles on diagonal corners of the intersection ---
+    lights.push(this._makeSignal(ox, oz, 1, 1, group));
+    lights.push(this._makeSignal(ox, oz, -1, -1, group));
+
+    this.scene.add(group);
+    this.chunks.set(key, { group, aabbs, lights });
+    this.aabbs.push(...aabbs);
+    this.litIntersections.push(...lights);
+  }
+
+  _makeSignal(ix, iz, sx, sz, group) {
+    // Pole on a diagonal corner; heads face the two roads (-sx for +corner).
+    const px = ix + sx * (ROAD_HALF + 1.4);
+    const pz = iz + sz * (ROAD_HALF + 1.4);
+
+    const pole = new THREE.Mesh(geo.pole, mat.pole);
+    pole.position.set(px, 2.8, pz);
+    pole.castShadow = true;
+    group.add(pole);
+
+    // shared signal materials for this intersection: x-road and z-road
+    const sig = { x: {}, z: {} };
+    for (const axis of ['x', 'z']) {
+      for (const color of ['r', 'y', 'g']) {
+        sig[axis][color] = new THREE.MeshStandardMaterial({
+          color: DARK[color], emissive: 0x000000, roughness: 0.4,
+        });
+        sig[axis][color].userData.owned = true;
+      }
+    }
+
+    for (const [axis, face] of [['x', sx], ['z', sz]]) {
+      // head shifted toward the intersection; bulbs sit on its road-facing side
+      const hx = axis === 'x' ? px - face * 0.35 : px;
+      const hz = axis === 'z' ? pz - face * 0.35 : pz;
+      const head = new THREE.Mesh(geo.head, mat.pole);
+      head.position.set(hx, 5.35, hz);
+      group.add(head);
+      const ys = [5.85, 5.35, 4.85]; // red, yellow, green top-down
+      for (let i = 0; i < 3; i++) {
+        const color = ['r', 'y', 'g'][i];
+        const bulb = new THREE.Mesh(geo.bulb, sig[axis][color]);
+        if (axis === 'x') bulb.position.set(px - face * 0.62, ys[i], pz);
+        else bulb.position.set(px, ys[i], pz - face * 0.62);
+        group.add(bulb);
+      }
+    }
+
+    return { ix, iz, sig };
+  }
+
+  // Refresh traffic-light visuals for all streamed intersections.
+  updateLights(time) {
+    for (const l of this.litIntersections) {
+      const s = lightStateAt(l.ix, l.iz, time);
+      for (const axis of ['x', 'z']) {
+        for (const color of ['r', 'y', 'g']) {
+          const m = l.sig[axis][color];
+          const on = s[axis] === color;
+          const target = on ? LIT[color] : DARK[color];
+          if (m.userData.cur !== target) {
+            m.userData.cur = target;
+            m.color.setHex(target);
+            m.emissive.setHex(on ? target : 0x000000);
+            m.emissiveIntensity = on ? 0.85 : 0;
+          }
+        }
+      }
+    }
+  }
+}
