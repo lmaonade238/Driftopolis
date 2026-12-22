@@ -114,8 +114,15 @@ export class World {
       if (i >= 0) this.litIntersections.splice(i, 1);
     }
     chunk.group.traverse((o) => {
-      if (o.isMesh && o.userData.ownedGeo) o.geometry.dispose();
-      if (o.isMesh && o.userData.ownedMat) o.material.dispose();
+      if (!o.isMesh) return;
+      if (o.userData.ownedGeo) o.geometry.dispose();
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (m && m.userData && m.userData.ownedMat) {
+          if (m.map) m.map.dispose();
+          m.dispose();
+        }
+      }
     });
     this.chunks.delete(key);
   }
@@ -178,8 +185,8 @@ export class World {
         box.position.set(bx, 0.12 + h / 2, bz);
         box.castShadow = true;
         box.receiveShadow = true;
+        side.userData.ownedMat = true; // per-building clone; safe to dispose on unload
         box.userData.ownedGeo = true;
-        box.userData.ownedMat = true;
         group.add(box);
         aabbs.push({ minX: bx - w / 2, maxX: bx + w / 2, minZ: bz - d / 2, maxZ: bz + d / 2 });
       }

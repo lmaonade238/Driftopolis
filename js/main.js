@@ -100,6 +100,7 @@ let simTime = 0; // simulation clock for traffic lights and AI
 let last = performance.now();
 
 function frame(now) {
+  requestAnimationFrame(frame); // schedule first so one bad frame can't kill the loop
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   simTime += dt;
@@ -128,6 +129,5 @@ function frame(now) {
 
   speedo.draw(car.speed());
   renderer.render(scene, cam);
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
