@@ -131,3 +131,5 @@ function frame(now) {
   renderer.render(scene, cam);
 }
 requestAnimationFrame(frame);
+// Debug/testing handle (harmless in normal play).
+window.__city = { car, world, traffic, speedo, cam };
