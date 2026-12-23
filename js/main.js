@@ -5,6 +5,8 @@ import { World } from './world.js';
 import { PlayerCar } from './car.js';
 import { Traffic } from './traffic.js';
 import { Speedometer } from './hud.js';
+import { toast } from './ui.js';
+import * as sound from './sound.js';
 
 // --- renderer -------------------------------------------------------------
 const canvas = document.getElementById('game');
@@ -58,8 +60,17 @@ const BLOCKED = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRig
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (BLOCKED.has(e.code)) e.preventDefault();
+  // browsers only allow audio after a user gesture: start it on first input
+  sound.initAudio();
+  sound.resume();
+  if (e.code === 'KeyH') sound.horn(0.3, 0.35);
+  if (e.code === 'KeyM') {
+    sound.setMuted(!sound.isMuted());
+    toast(sound.isMuted() ? 'Sound: off' : 'Sound: on');
+  }
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+window.addEventListener('pointerdown', () => { sound.initAudio(); sound.resume(); });
 
 function readInput() {
   return {
@@ -113,6 +124,38 @@ function collideWithTraffic() {
     // the AI feels the equal-and-opposite impulse along its travel direction
     const dvAlong = -(nx * fx + nz * fz) * dv;
     c.speed = clampN(c.speed + dvAlong, 0, AI_SPEED_CAP);
+
+    hitSound(dv);
+  }
+}
+
+// Collision thumps, rate-limited so one hit can't machine-gun.
+let lastHitSnd = -10;
+function hitSound(dv) {
+  if (dv <= 3 || simTime - lastHitSnd < 0.25) return;
+  lastHitSnd = simTime;
+  sound.impact(Math.min(1, dv / 32));
+}
+
+// AI drivers honk when the player closes on them fast (near miss).
+function nearMissHorns(dt) {
+  for (const c of traffic.cars) {
+    if (!c.active) continue;
+    if (c.hornCd === undefined) c.hornCd = 0;
+    c.hornCd -= dt;
+    if (c.hornCd > 0) continue;
+    const dx = car.pos.x - c.mesh.position.x;
+    const dz = car.pos.z - c.mesh.position.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 9 || d < 1e-4) continue;
+    // gap-closing rate along the AI -> player line (positive = closing)
+    const ah = c.headingOf();
+    const closing = (c.speed * (Math.sin(ah) * dx + Math.cos(ah) * dz)
+                   - (car.vel.x * dx + car.vel.z * dz)) / d;
+    if (closing > 7) {
+      c.hornCd = 2.5;
+      sound.horn(0.06 + 0.2 * (1 - d / 9), 0.45);
+    }
   }
 }
 
@@ -135,11 +178,15 @@ function frame(now) {
   simTime += dt;
 
   world.update(car.pos.x, car.pos.z);       // stream chunks around the car
-  car.update(dt, readInput());
+  const input = readInput();
+  car.update(dt, input);
+  const preSpeed = car.speed();
   car.collideBuildings(world.aabbs);
+  hitSound(preSpeed - car.speed());         // thump on building impacts
   collideWithTraffic();
   world.updateLights(simTime);
   traffic.update(dt, simTime, car.pos.x, car.pos.z, car.pos);
+  nearMissHorns(dt);
 
   // Sun tracks the car so the shadow map stays crisp wherever we drive.
   sun.position.set(
@@ -156,9 +203,18 @@ function frame(now) {
   lookTarget.set(car.pos.x + fwd.x * 5, 1.4, car.pos.z + fwd.z * 5);
   cam.lookAt(lookTarget);
 
+  // Sound: engine follows speed + throttle, squeal follows the lateral slide.
+  const lat = Math.abs(car.vel.x * -Math.cos(car.heading) + car.vel.z * Math.sin(car.heading));
+  sound.updateEngine(dt, {
+    speed: car.speed(),
+    throttle: input.up,
+    handbrake: input.hb,
+    drift: car.speed() > 3 ? Math.min(1, lat / 8) : 0,
+  });
+
   speedo.draw(car.speed());
   renderer.render(scene, cam);
 }
 requestAnimationFrame(frame);
 // Debug/testing handle (harmless in normal play).
-window.__city = { car, world, traffic, speedo, cam };
+window.__city = { car, world, traffic, speedo, cam, sound };
