@@ -159,6 +159,7 @@ export class World {
 
     // --- buildings: random footprints scattered inside the 44x44 core ---
     const coreMin = ox + (BLOCK - BUILD_ZONE) / 2; // = ox + 10
+    const coreMinZ = oz + (BLOCK - BUILD_ZONE) / 2;
     const placed = []; // footprints already taken in this block {x0, z0, x1, z1}
     const nLots = rnd() < 0.12 ? 0 : 2 + Math.floor(rnd() * 3); // plaza, or 2-4 buildings
     for (let i = 0; i < nLots; i++) {
@@ -170,7 +171,7 @@ export class World {
       let mx = 0, mz = 0, ok = false;
       for (let tries = 0; tries < 16 && !ok; tries++) {
         mx = coreMin + 1 + rnd() * (BUILD_ZONE - 2 - w);
-        mz = coreMin + 1 + rnd() * (BUILD_ZONE - 2 - d);
+        mz = coreMinZ + 1 + rnd() * (BUILD_ZONE - 2 - d);
         ok = true;
         for (const r of placed) {
           if (mx < r.x1 + 1.5 && mx + w > r.x0 - 1.5 &&
