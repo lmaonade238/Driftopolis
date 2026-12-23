@@ -64,7 +64,10 @@ export class AICar {
   spawn(px, pz, others) {
     for (let attempt = 0; attempt < 12; attempt++) {
       const ang = Math.random() * Math.PI * 2;
-      const dist = this.spawnMin + Math.random() * (this.spawnMax - this.spawnMin);
+      // Quadratic bias packs spawns toward the inner ring so traffic stays
+      // dense next to the player even when the outer ring is scaled far out.
+      const r = Math.random();
+      const dist = this.spawnMin + r * r * (this.spawnMax - this.spawnMin);
       const tx = px + Math.cos(ang) * dist;
       const tz = pz + Math.sin(ang) * dist;
 
@@ -280,7 +283,8 @@ export class Traffic {
 
   _applyRadii() {
     for (const c of this.cars) {
-      c.spawnMin = AI_SPAWN_MIN * this.scale;
+      // spawnMin deliberately stays fixed: scaling it pushes every car into a
+      // distant ring and leaves the area around the player empty.
       c.spawnMax = AI_SPAWN_MAX * this.scale;
       c.despawn = AI_DESPAWN_DIST * this.scale;
     }
@@ -289,7 +293,7 @@ export class Traffic {
   grow(n) {
     while (this.cars.length < n) {
       const c = new AICar(this.scene);
-      c.spawnMin = AI_SPAWN_MIN * this.scale;
+      c.spawnMin = AI_SPAWN_MIN;   // inner ring never scales — keeps traffic near the player
       c.spawnMax = AI_SPAWN_MAX * this.scale;
       c.despawn = AI_DESPAWN_DIST * this.scale;
       this.cars.push(c);

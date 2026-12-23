@@ -73,7 +73,41 @@ const cam = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeig
 cam.position.set(car.pos.x - 10, 4.2, car.pos.z);
 const camTarget = new THREE.Vector3();
 const lookTarget = new THREE.Vector3();
+const _freePos = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
+
+// --- free look: right-drag orbits the camera around the car; two seconds
+// after the button is released the view eases back to the chase camera.
+const CHASE_BACK = 9.5;   // chase camera sits this far behind the car...
+const CHASE_Y = 4.2;      // ... at this world height
+const ORBIT_R = Math.hypot(CHASE_BACK, CHASE_Y - car.pos.y);
+const BASE_EL = Math.atan2(CHASE_Y - car.pos.y, CHASE_BACK);
+const SNAP_BACK_T = 0.4;  // seconds for the snap-back ease
+const fl = { active: false, yaw: 0, pitch: 0, blend: 0, releaseAt: -1, px: 0, py: 0 };
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== 2) return;
+  fl.active = true;
+  fl.releaseAt = -1;
+  fl.px = e.clientX; fl.py = e.clientY;
+  try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (!fl.active) return;
+  const dx = e.clientX - fl.px, dy = e.clientY - fl.py;
+  fl.px = e.clientX; fl.py = e.clientY;
+  fl.yaw += dx * 0.0045;
+  // clamp keeps the orbit above street level (min el ~0.06 rad) and under ~1.2 rad up
+  fl.pitch = Math.max(0.06 - BASE_EL, Math.min(0.9, fl.pitch + dy * 0.004));
+});
+function endFreeLook(e) {
+  if (!fl.active) return;
+  if (e.type === 'pointerup' && e.button !== 2) return;
+  fl.active = false;
+  fl.releaseAt = performance.now() / 1000 + 2;   // hold chase view for 2 s, then ease back
+}
+canvas.addEventListener('pointerup', endFreeLook);
+canvas.addEventListener('pointercancel', endFreeLook);
 
 // --- input ----------------------------------------------------------------
 const keys = Object.create(null);
@@ -233,10 +267,28 @@ function frame(now) {
   );
   sun.target.position.set(car.pos.x, 0, car.pos.z);
 
-  // Smooth chase camera behind the car.
+  // Chase camera behind the car; right-drag free look orbits around it.
   const fwd = car.forward(_fwd);
-  camTarget.set(car.pos.x - fwd.x * 9.5, 4.2, car.pos.z - fwd.z * 9.5);
-  cam.position.lerp(camTarget, 1 - Math.exp(-6 * dt));
+  camTarget.set(car.pos.x - fwd.x * CHASE_BACK, CHASE_Y, car.pos.z - fwd.z * CHASE_BACK);
+
+  // Snap back: 2 s after the right button is released, ease blend 0 -> 1 so the
+  // orbit position morphs into the chase position, then hand back cleanly.
+  if (fl.releaseAt >= 0 && !fl.active) {
+    const now = performance.now() / 1000;
+    if (now >= fl.releaseAt) {
+      fl.blend = Math.min(1, fl.blend + dt / SNAP_BACK_T);
+      if (fl.blend >= 1) { fl.releaseAt = -1; fl.yaw = 0; fl.pitch = 0; fl.blend = 0; }
+    }
+  }
+  const el = BASE_EL + fl.pitch;
+  const az = car.heading + Math.PI + fl.yaw;
+  _freePos.set(
+    car.pos.x + Math.sin(az) * Math.cos(el) * ORBIT_R,
+    car.pos.y + Math.sin(el) * ORBIT_R,
+    car.pos.z + Math.cos(az) * Math.cos(el) * ORBIT_R,
+  );
+  _freePos.lerp(camTarget, fl.blend);
+  cam.position.lerp(_freePos, 1 - Math.exp(-10 * dt));
   lookTarget.set(car.pos.x + fwd.x * 5, 1.4, car.pos.z + fwd.z * 5);
   cam.lookAt(lookTarget);
 

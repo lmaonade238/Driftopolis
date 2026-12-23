@@ -33,8 +33,8 @@ export const CAM_FAR = 700;       // camera far plane (scales with render distan
 export const AI_COUNT = 34;
 export const AI_COUNT_MAX = 120;  // traffic pool cap when the render scale grows
 export const AI_DESPAWN_DIST = 210;
-export const AI_SPAWN_MIN = 55;
-export const AI_SPAWN_MAX = 150;
+export const AI_SPAWN_MIN = 55;   // inner ring — never scaled, keeps traffic next to the player
+export const AI_SPAWN_MAX = 150;  // outer ring — scales with render distance (10x -> 1500 m)
 
 // --- sun: daytime, east, 9 AM angle (~40 deg elevation, slightly south of due east) ---
 export const SUN_DIR = [0.88, 0.66, 0.22]; // normalized-ish direction FROM origin TO sun
