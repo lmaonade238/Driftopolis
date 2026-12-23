@@ -180,6 +180,7 @@ function frame(now) {
   world.update(car.pos.x, car.pos.z);       // stream chunks around the car
   const input = readInput();
   car.update(dt, input);
+  if (car.shiftEvent) sound.gearShift(car.shiftEvent === 'up');
   const preSpeed = car.speed();
   car.collideBuildings(world.aabbs);
   hitSound(preSpeed - car.speed());         // thump on building impacts
@@ -207,12 +208,13 @@ function frame(now) {
   const lat = Math.abs(car.vel.x * -Math.cos(car.heading) + car.vel.z * Math.sin(car.heading));
   sound.updateEngine(dt, {
     speed: car.speed(),
+    rpm: car.rpm(),
     throttle: input.up,
     handbrake: input.hb,
-    drift: car.speed() > 3 ? Math.min(1, lat / 8) : 0,
+    drift: car.speed() > 2.5 ? Math.min(1, lat / 6) : 0,
   });
 
-  speedo.draw(car.speed());
+  speedo.draw(car.speed(), car.gearLabel());
   renderer.render(scene, cam);
 }
 requestAnimationFrame(frame);

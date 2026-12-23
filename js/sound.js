@@ -72,22 +72,53 @@ export function setMuted(m) {
 export function isMuted() { return muted; }
 
 // Per-frame engine + skid mix.
-// s = { speed (m/s), throttle (bool), handbrake (bool), drift (0..1) }
+// s = { speed (m/s), rpm (0..1), throttle (bool), handbrake (bool), drift (0..1) }
 export function updateEngine(dt, s) {
   if (!ctx) return;
   const t = ctx.currentTime;
-  const revN = clamp(s.speed / MAX_SPEED, 0, 1);
+  // Pitch follows gear RPM: sweeps up within a gear, drops on upshifts,
+  // flares on downshifts.
+  const rpmN = clamp(typeof s.rpm === 'number' ? s.rpm : Math.min(1, s.speed / MAX_SPEED), 0, 1);
   const blip = s.throttle ? 1 : 0;
-  const f = 55 + revN * 185 + blip * 45 + (s.handbrake ? 25 : 0);
+  const f = 52 + rpmN * 165 + blip * 30 + (s.handbrake ? 25 : 0);
   engine.o1.frequency.setTargetAtTime(f, t, 0.06);
   engine.o2.frequency.setTargetAtTime(f * 1.008, t, 0.06);
   engine.o3.frequency.setTargetAtTime(f * 0.5, t, 0.06);
-  engine.lp.frequency.setTargetAtTime(300 + revN * 1500 + blip * 500, t, 0.08);
-  engine.gain.gain.setTargetAtTime(0.05 + revN * 0.13 + blip * 0.07, t, 0.08);
+  engine.lp.frequency.setTargetAtTime(250 + rpmN * 1700 + blip * 500, t, 0.08);
+  engine.gain.gain.setTargetAtTime(0.05 + rpmN * 0.13 + blip * 0.07, t, 0.08);
 
   const squeal = clamp(s.drift, 0, 1) * 0.2 + (s.handbrake && s.speed > 4 ? 0.08 : 0);
   skid.gain.gain.setTargetAtTime(Math.min(0.28, squeal), t, 0.05);
   skid.bp.frequency.setTargetAtTime(550 + s.speed * 7, t, 0.1);
+}
+
+// Gear shift: mechanical clunk (bandpassed noise + low thump). The engine
+// note itself drops/rises via the per-frame RPM follow in updateEngine().
+export function gearShift(up) {
+  if (!ctx || muted) return;
+  const t = ctx.currentTime;
+
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = up ? 1500 : 950;
+  bp.Q.value = 2;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.14, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+  src.connect(bp); bp.connect(g); g.connect(master);
+  src.start(t, Math.random() * 0.8); src.stop(t + 0.1);
+
+  const o = ctx.createOscillator();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(up ? 130 : 95, t);
+  o.frequency.exponentialRampToValueAtTime(55, t + 0.08);
+  const og = ctx.createGain();
+  og.gain.setValueAtTime(0.12, t);
+  og.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+  o.connect(og); og.connect(master);
+  o.start(t); o.stop(t + 0.12);
 }
 
 // Two-tone horn (player or AI). vol is typically distance-attenuated.

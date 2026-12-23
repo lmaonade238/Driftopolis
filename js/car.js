@@ -1,7 +1,9 @@
-// Player car: procedural mesh + arcade physics (easy to drift) + building collisions.
+// Player car: procedural mesh + arcade physics (easy to drift) + automatic
+// 6-speed gearbox (shift jerk + per-gear power) + building collisions.
 import * as THREE from 'three';
 import {
   MAX_SPEED, REVERSE_MAX, WHEEL_BASE, STEER_MAX, YAW_RATE_MAX,
+  GEAR_TOPS, GEAR_BOTS, GEAR_POWER, GEAR_SHIFT_CD, SHIFT_JOLT,
 } from './config.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -70,6 +72,11 @@ export class PlayerCar {
     this.heading = Math.PI / 2;   // facing +x (east)
     this.steerAngle = 0;
     this.spin = 0;                // wheel roll accumulator
+    this.gear = 0;                // forward gear index 0..5 (6-speed automatic)
+    this.gearR = false;           // true while reversing
+    this.shiftLock = 0;           // remaining shift cooldown (seconds)
+    this.jerkT = 0;               // remaining upshift boost timer
+    this.shiftEvent = null;       // 'up' | 'down' this frame (main.js turns it into sound)
     this.radius = 1.9;            // collision radius
     this.mesh = buildCarMesh(0xd23b2f, true);
     scene.add(this.mesh);
@@ -83,6 +90,16 @@ export class PlayerCar {
 
   speed() { return Math.hypot(this.vel.x, this.vel.z); }
 
+  // Engine speed 0..1 within the current gear band (drives engine sound pitch).
+  rpm() {
+    const vf = this.vel.dot(this.forward());
+    if (this.gearR) return clamp(Math.abs(vf) / REVERSE_MAX, 0, 1);
+    const b = GEAR_BOTS[this.gear], t = GEAR_TOPS[this.gear];
+    return clamp((vf - b) / (t - b), 0, 1);
+  }
+
+  gearLabel() { return this.gearR ? 'R' : String(this.gear + 1); }
+
   update(dt, input) {
     const fwd = this.forward(new THREE.Vector3());
     const right = new THREE.Vector3(-Math.cos(this.heading), 0, Math.sin(this.heading));
@@ -91,9 +108,36 @@ export class PlayerCar {
     let vf = this.vel.dot(fwd);
     let vl = this.vel.dot(right);
 
+    // --- automatic 6-speed gearbox ---
+    // Speed-band shifts with a 350 ms cooldown between shifts (hysteresis on
+    // both sides prevents oscillation). Upshifts kick speed instantly and boost
+    // power briefly; the shift itself gets a short torque cut.
+    this.shiftLock = Math.max(0, this.shiftLock - dt);
+    this.jerkT = Math.max(0, this.jerkT - dt);
+    this.shiftEvent = null;
+    if (!this.gearR && input.down && vf <= 0.25) this.gearR = true;
+    if (this.gearR && vf > 0.5) this.gearR = false;
+    if (!this.gearR && this.shiftLock <= 0) {
+      if (vf > GEAR_TOPS[this.gear] + 1 && this.gear < 5) {
+        this.gear++;
+        this.shiftLock = GEAR_SHIFT_CD;
+        this.jerkT = 0.5;
+        this.shiftEvent = 'up';
+        vf += SHIFT_JOLT[this.gear];   // jerk right after each upshift
+      } else if (this.gear > 0 && vf < GEAR_BOTS[this.gear] - 3) {
+        this.gear--;
+        this.shiftLock = GEAR_SHIFT_CD;
+        this.shiftEvent = 'down';
+      }
+    }
+
     // --- engine / brakes ---
     if (input.up) {
-      vf += 20 * Math.max(0, 1 - Math.max(vf, 0) / MAX_SPEED) * dt;
+      let pm = GEAR_POWER[this.gear];
+      // brief torque cut during the shift itself (first 100 ms of the cooldown)
+      if (this.shiftLock > 0 && GEAR_SHIFT_CD - this.shiftLock < 0.1) pm *= 0.15;
+      if (this.jerkT > 0) pm *= 1 + 0.9 * (this.jerkT / 0.5); // post-shift boost
+      vf += 20 * pm * Math.max(0, 1 - 0.85 * Math.max(vf, 0) / GEAR_TOPS[this.gear]) * dt;
       if (vf > MAX_SPEED) vf = MAX_SPEED;
     }
     if (input.down) {
@@ -104,28 +148,35 @@ export class PlayerCar {
       vf *= Math.exp(-0.25 * dt);                  // coasting drag
       if (Math.abs(vf) < 0.15) vf = 0;
     }
-    if (input.hb) vf *= Math.exp(-0.55 * dt);      // handbrake scrub
-
     // --- steering ---
     const steerInput = (input.left ? 1 : 0) - (input.right ? 1 : 0);
     const steerMax = STEER_MAX / (1 + Math.abs(vf) / 22); // less lock at speed
     const target = steerInput * steerMax;
     this.steerAngle += (target - this.steerAngle) * Math.min(1, 12 * dt);
 
-    // --- yaw (kinematic bicycle, capped; extra oversteer on handbrake) ---
+    // --- yaw: kinematic bicycle, but grip-limited so normal cornering can't
+    // demand impossible lateral acceleration. The handbrake breaks traction:
+    // the grip cap lifts and the tail steps out.
     let yawRate = (vf / WHEEL_BASE) * Math.tan(this.steerAngle);
-    if (input.hb && steerInput !== 0 && Math.abs(vf) > 4) yawRate *= 1.45;
-    yawRate = clamp(yawRate, -YAW_RATE_MAX, YAW_RATE_MAX);
-    this.heading += yawRate * dt;
+    const hbDrift = input.hb && steerInput !== 0 && Math.abs(vf) > 4;
+    if (hbDrift) yawRate *= 1.45;
+    const yawCap = hbDrift
+      ? YAW_RATE_MAX
+      : Math.min(YAW_RATE_MAX, Math.abs(vf) > 1 ? 14 / Math.abs(vf) : YAW_RATE_MAX);
+    yawRate = clamp(yawRate, -yawCap, yawCap);
 
-    // --- lateral grip: high normally, low while handbraking -> drifts ---
-    vl *= Math.exp((input.hb ? -1.6 : -9.0) * dt);
+    // --- lateral grip: strong normally, weak while handbraking so the slide
+    // persists. The handbrake kick adds instant sideslip to start the drift.
+    vl *= Math.exp((input.hb ? -1.3 : -9.0) * dt);
+    if (hbDrift) vl += steerInput * 6 * dt;
+    if (input.hb) vf *= Math.exp(-0.18 * dt); // handbrake scrubs a little speed
 
-    // recompose world velocity and integrate
-    const nf = this.forward(new THREE.Vector3());
-    const nr = new THREE.Vector3(-Math.cos(this.heading), 0, Math.sin(this.heading));
-    this.vel.copy(nf).multiplyScalar(vf).addScaledVector(nr, vl);
+    // Recompose world velocity in the PRE-yaw frame and integrate position,
+    // THEN rotate the heading: the velocity direction lags the heading, which
+    // is a real slip angle -> the car actually slides (and the tires squeal).
+    this.vel.copy(fwd).multiplyScalar(vf).addScaledVector(right, vl);
     this.pos.addScaledVector(this.vel, dt);
+    this.heading += yawRate * dt;
 
     // --- sync mesh ---
     this.mesh.position.copy(this.pos);

@@ -12,6 +12,14 @@ export const WHEEL_BASE = 3.0;
 export const STEER_MAX = 0.55;    // rad at low speed
 export const YAW_RATE_MAX = 2.4;  // rad/s cap so high speed stays drivable
 
+// --- automatic 6-speed gearbox ---
+// Speed-band tops per gear (m/s); even spacing, slightly wider at the top.
+export const GEAR_TOPS = [14, 27, 40, 53, 66, MAX_SPEED];
+export const GEAR_BOTS = [0, 14, 27, 40, 53, 66];
+export const GEAR_POWER = [1.75, 1.45, 1.2, 1.0, 0.85, 0.72]; // engine force multiplier per gear
+export const GEAR_SHIFT_CD = 0.35;   // minimum seconds between shifts (up or down)
+export const SHIFT_JOLT = [3.2, 2.6, 2.1, 1.6, 1.2, 0.9];     // instant speed kick on upshift (m/s)
+
 // --- streaming / rendering ---
 export const CHUNK_RADIUS = 2;    // keep (2R+1)^2 chunks alive around player
 export const FOG_NEAR = 90;

@@ -28,7 +28,7 @@ export class Speedometer {
     toast(this.units === 'kmh' ? 'Speed unit: km/h' : 'Speed unit: mph');
   }
 
-  draw(speedMs) {
+  draw(speedMs, gear = null) {
     const ctx = this.ctx;
     const isKmh = this.units === 'kmh';
     const val = isKmh ? speedMs * 3.6 : speedMs * 2.236936;
@@ -93,5 +93,12 @@ export class Speedometer {
     ctx.fillStyle = '#9aa4b5';
     ctx.font = '14px "Segoe UI", sans-serif';
     ctx.fillText(isKmh ? 'km/h' : 'mph', cx, cy + 68);
+
+    // gear indicator (in the dial's bottom gap)
+    if (gear !== null) {
+      ctx.fillStyle = '#ffd27f';
+      ctx.font = 'bold 16px "Segoe UI", sans-serif';
+      ctx.fillText(gear === 'R' ? 'R' : 'GEAR ' + gear, cx, cy + 92);
+    }
   }
 }
