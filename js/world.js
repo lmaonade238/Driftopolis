@@ -134,6 +134,7 @@ export class World {
     this.chunks = new Map();       // key -> { group|meshes, tier, aabbs, lights }
     this.aabbs = [];               // building collision boxes (world space)
     this.litIntersections = [];    // visual light registry
+    this.props = [];               // breakable props: { x, z, r, kind, broken, meshes, key }
     this.scale = 1;                // render-distance multiplier (slider, 1..10)
     this.budget = CHUNK_BUILD_BUDGET;
   }
@@ -191,6 +192,10 @@ export class World {
     for (const l of chunk.lights) {
       const i = this.litIntersections.indexOf(l);
       if (i >= 0) this.litIntersections.splice(i, 1);
+    }
+    // Breakable props live with their chunk: unlisted on unload.
+    for (let i = this.props.length - 1; i >= 0; i--) {
+      if (this.props[i].key === key) this.props.splice(i, 1);
     }
     for (const o of roots) {
       o.traverse((mesh) => {
@@ -309,12 +314,13 @@ export class World {
       tree.add(trunk, canopy);
       tree.position.set(tx, 0.12, tz);
       group.add(tree);
+      this.props.push({ x: tx, z: tz, r: 0.55, kind: 'tree', broken: false, meshes: [tree], key });
       }
     }
 
     // --- traffic lights: two poles on diagonal corners of the intersection ---
-    lights.push(this._makeSignal(ox, oz, 1, 1, group));
-    lights.push(this._makeSignal(ox, oz, -1, -1, group));
+    lights.push(this._makeSignal(ox, oz, 1, 1, group, key));
+    lights.push(this._makeSignal(ox, oz, -1, -1, group, key));
 
     this.scene.add(group);
     this.chunks.set(key, { group, tier, aabbs, lights });
@@ -387,7 +393,7 @@ export class World {
     this.chunks.set(key, { meshes, tier: 'far', aabbs: [], lights: [] });
   }
 
-  _makeSignal(ix, iz, sx, sz, group) {
+  _makeSignal(ix, iz, sx, sz, group, key) {
     // Pole on a diagonal corner; heads face the two roads (-sx for +corner).
     const px = ix + sx * (ROAD_HALF + 1.4);
     const pz = iz + sz * (ROAD_HALF + 1.4);
@@ -396,6 +402,7 @@ export class World {
     pole.position.set(px, 2.8, pz);
     pole.castShadow = true;
     group.add(pole);
+    const meshes = [pole];
 
     // shared signal materials for this intersection: x-road and z-road
     const sig = { x: {}, z: {} };
@@ -415,6 +422,7 @@ export class World {
       const head = new THREE.Mesh(geo.head, mat.pole);
       head.position.set(hx, 5.35, hz);
       group.add(head);
+      meshes.push(head);
       const ys = [5.85, 5.35, 4.85]; // red, yellow, green top-down
       for (let i = 0; i < 3; i++) {
         const color = ['r', 'y', 'g'][i];
@@ -422,15 +430,20 @@ export class World {
         if (axis === 'x') bulb.position.set(px - face * 0.62, ys[i], pz);
         else bulb.position.set(px, ys[i], pz - face * 0.62);
         group.add(bulb);
+        meshes.push(bulb);
       }
     }
 
-    return { ix, iz, sig };
+    const prop = { x: px, z: pz, r: 0.35, kind: 'light', broken: false, meshes, key };
+    this.props.push(prop);
+
+    return { ix, iz, sig, prop };
   }
 
   // Refresh traffic-light visuals for all streamed intersections.
   updateLights(time) {
     for (const l of this.litIntersections) {
+      if (l.prop && l.prop.broken) continue; // pole smashed — no live signal
       const s = lightStateAt(l.ix, l.iz, time);
       for (const axis of ['x', 'z']) {
         for (const color of ['r', 'y', 'g']) {
@@ -447,4 +460,46 @@ export class World {
       }
     }
   }
+
+  // Smash a breakable prop: hide its static visuals. The debris module spawns
+  // the free-body version. Returns false if already broken.
+  breakProp(prop) {
+    if (prop.broken) return false;
+    prop.broken = true;
+    for (const m of prop.meshes) m.visible = false;
+    return true;
+  }
+
+  // Locate a live prop at (x, z) — used to apply break events from other
+  // players (the city is deterministic, so positions match exactly).
+  findProp(x, z) {
+    for (const p of this.props) {
+      if (!p.broken && Math.abs(p.x - x) < 0.5 && Math.abs(p.z - z) < 0.5) return p;
+    }
+    return null;
+  }
+}
+
+// Fresh mesh for a prop's free-body version (debris). Shares the world's
+// geometries/materials, so nothing here needs disposal when chunks unload.
+export function makePropMesh(kind) {
+  if (kind === 'light') {
+    const g = new THREE.Group();
+    const pole = new THREE.Mesh(geo.pole, mat.pole);
+    pole.position.y = 0;
+    const head = new THREE.Mesh(geo.head, mat.pole);
+    head.position.set(0.2, 2.4, 0);
+    g.add(pole, head);
+    return g;
+  }
+  const g = new THREE.Group();
+  const trunk = new THREE.Mesh(geo.trunk, mat.trunk);
+  trunk.position.y = 0;
+  const canopy = new THREE.Mesh(geo.canopy, mat.canopy);
+  canopy.position.y = 1.65;
+  canopy.scale.setScalar(1.0);
+  trunk.castShadow = true;
+  canopy.castShadow = true;
+  g.add(trunk, canopy);
+  return g;
 }

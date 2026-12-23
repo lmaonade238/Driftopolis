@@ -145,3 +145,125 @@ html, body {
   user-select: none;
 }
 #toast.show { opacity: 1; }
+/* ---- multiplayer button (inside the help panel) ---- */
+#mpBtn {
+  margin-top: 10px;
+  width: 100%;
+  padding: 7px 0;
+  border-radius: 8px;
+  border: 1px solid rgba(127, 209, 255, 0.45);
+  background: rgba(127, 209, 255, 0.12);
+  color: #7fd1ff;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+#mpBtn:hover { background: rgba(127, 209, 255, 0.25); }
+
+/* ---- room status chip (top center) ---- */
+#mpStatus {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 60vw;
+  padding: 7px 14px;
+  border-radius: 8px;
+  background: rgba(10, 14, 22, 0.6);
+  border: 1px solid rgba(255, 209, 102, 0.35);
+  color: #ffd166;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+/* ---- private-room modal ---- */
+#mpModal {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 8, 14, 0.55);
+  backdrop-filter: blur(3px);
+}
+#mpModal[hidden] { display: none; }
+
+.mpCard {
+  width: min(360px, 92vw);
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: rgba(14, 19, 30, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e8edf5;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.mpCard h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #ffd166;
+}
+.mpHint {
+  margin: 0 0 12px;
+  color: #9aa4b5;
+  font-size: 12px;
+}
+.mpCard label {
+  display: block;
+  margin-bottom: 10px;
+  color: #7fd1ff;
+  font-weight: 600;
+}
+.mpCard input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e8edf5;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+.mpCard input:focus { outline: 1px solid #7fd1ff; }
+
+.mpBtns {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.mpBtns button {
+  flex: 1;
+  padding: 8px 0;
+  border-radius: 8px;
+  border: 1px solid rgba(127, 209, 255, 0.45);
+  background: rgba(127, 209, 255, 0.12);
+  color: #7fd1ff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mpBtns button:hover { background: rgba(127, 209, 255, 0.25); }
+#mpCreate {
+  border-color: rgba(255, 209, 102, 0.5);
+  background: rgba(255, 209, 102, 0.14);
+  color: #ffd166;
+}
+#mpCreate:hover { background: rgba(255, 209, 102, 0.28); }
+
+#mpMsg {
+  min-height: 18px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #9aa4b5;
+}
+#mpMsg.err { color: #ff7b72; }

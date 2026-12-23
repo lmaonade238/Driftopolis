@@ -3,10 +3,13 @@ import * as THREE from 'three';
 import {
   SUN_DIR, SKY_COLOR, FOG_NEAR, FOG_FAR, CAM_FAR,
   SUN_SQUARE_DIST, SUN_SQUARE_SIZE, SUN_SQUARE_COLOR, SUN_SQUARE_ELEV_DEG,
+  MP_MAX_PLAYERS,
 } from './config.js';
 import { World } from './world.js';
 import { PlayerCar } from './car.js';
 import { Traffic } from './traffic.js';
+import { DebrisField } from './debris.js';
+import { Net } from './net.js';
 import { Speedometer } from './hud.js';
 import { toast } from './ui.js';
 import * as sound from './sound.js';
@@ -67,6 +70,25 @@ const world = new World(scene);
 const car = new PlayerCar(scene);
 const traffic = new Traffic(scene);
 const speedo = new Speedometer(document.getElementById('speedoCanvas'));
+
+// Breakable props (trees, traffic lights) + multiplayer. Both are optional:
+// debris runs solo, net degrades to singleplayer when the socket is absent.
+const debris = new DebrisField(scene, world,
+  (v) => hitSound(v),
+  (evt) => net._send('prop', evt));
+const net = new Net(scene, car, {
+  onStatus: (status) => mpSetStatus(status),
+  onError: (msg) => { mpShowMsg(msg); toast(msg); },
+  onRoster: (players, msg) => {
+    if (msg) toast(msg);
+    if (players) {
+      mpSetStatus(players);
+      mpShowMsg('');          // success — clear any pending text
+      mpModal.hidden = true;  // and get the player back to driving
+    }
+  },
+  onProp: (m) => debris.remoteBreak(m),
+});
 
 // --- chase camera ---------------------------------------------------------
 const cam = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, CAM_FAR);
@@ -235,6 +257,56 @@ function applyRenderScale(mult) {
 rdSlider.addEventListener('input', () => applyRenderScale(Number(rdSlider.value)));
 applyRenderScale(Number(rdSlider.value));
 
+// --- multiplayer UI: private-room modal, status chip --------------------
+const mpModal = document.getElementById('mpModal');
+const mpMsg = document.getElementById('mpMsg');
+const mpStatusEl = document.getElementById('mpStatus');
+const mpLeaveBtn = document.getElementById('mpLeave');
+
+function mpShowMsg(msg) {
+  mpMsg.textContent = msg || '';
+  mpMsg.classList.toggle('err', !!msg);
+}
+function mpSetStatus(arg) {
+  if (arg === null) {                     // disconnected
+    mpStatusEl.textContent = '';
+    mpStatusEl.hidden = true;
+    mpLeaveBtn.hidden = true;
+    return;
+  }
+  if (typeof arg === 'string') {          // 'connected' — socket up, no room yet
+    mpStatusEl.textContent = 'Server online — open Multiplayer to join a room';
+    mpStatusEl.hidden = false;
+    return;
+  }
+  const players = arg;                    // roster array after joining
+  mpStatusEl.textContent =
+    `${net.room} · ${players.map((p) => p.name).join(', ')} (${players.length}/${MP_MAX_PLAYERS})`;
+  mpStatusEl.hidden = false;
+  mpLeaveBtn.hidden = false;
+}
+
+document.getElementById('mpBtn').addEventListener('click', () => {
+  mpModal.hidden = false;
+  if (!net.ws) { net.connect(); mpShowMsg(''); }
+});
+document.getElementById('mpClose').addEventListener('click', () => { mpModal.hidden = true; });
+document.getElementById('mpCreate').addEventListener('click', () => {
+  const name = document.getElementById('mpRoom').value.trim();
+  const user = document.getElementById('mpUser').value.trim();
+  const pass = document.getElementById('mpPass').value;
+  mpShowMsg(net.connected ? '' : 'Connecting to server…');
+  net.create(name, pass, user);
+});
+document.getElementById('mpJoin').addEventListener('click', () => {
+  const name = document.getElementById('mpRoom').value.trim();
+  const user = document.getElementById('mpUser').value.trim();
+  const pass = document.getElementById('mpPass').value;
+  mpShowMsg(net.connected ? '' : 'Connecting to server…');
+  net.join(name, pass, user);
+});
+mpLeaveBtn.addEventListener('click', () => net.leave());
+
 // Warm the chunks the player starts in before the first frame.
 world.update(car.pos.x, car.pos.z);
 
@@ -255,6 +327,8 @@ function frame(now) {
   car.collideBuildings(world.aabbs);
   hitSound(preSpeed - car.speed());         // thump on building impacts
   collideWithTraffic();
+  debris.update(dt, car);
+  net.update(dt, simTime);
   world.updateLights(simTime);
   traffic.update(dt, simTime, car.pos.x, car.pos.z, car.pos);
   nearMissHorns(dt);
@@ -311,4 +385,4 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 // Debug/testing handle (harmless in normal play).
-window.__city = { car, world, traffic, speedo, cam, sound, renderer, sunSquare, applyRenderScale };
+window.__city = { car, world, traffic, speedo, cam, sound, renderer, sunSquare, applyRenderScale, debris, net };

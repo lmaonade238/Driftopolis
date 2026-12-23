@@ -27,6 +27,7 @@
       <div class="row"><b>U</b><span>toggle km/h &harr; mph</span></div>
       <div class="row"><b>H</b><span>horn</span></div>
       <div class="row"><b>M</b><span>mute / unmute sound</span></div>
+      <div class="row"><b>Props</b><span>trees &amp; traffic lights snap at 10 kph+</span></div>
       <div class="hint">or click the speedometer to switch units</div>
       <div id="rdWrap">
         <div class="rdLabel">
@@ -36,11 +37,42 @@
         <input id="rdSlider" type="range" min="1" max="10" step="1" value="1">
         <div class="rdTicks"><span>1x</span><span>10x</span></div>
       </div>
+      <button id="mpBtn">Multiplayer</button>
     </div>
     <div id="speedo" title="Click to switch km/h / mph">
       <canvas id="speedoCanvas" width="260" height="260"></canvas>
     </div>
+    <div id="mpStatus" hidden></div>
     <div id="toast"></div>
+  </div>
+
+  <div id="mpModal" hidden>
+    <div class="mpCard">
+      <h2>Private rooms</h2>
+      <p class="mpHint">
+        Rooms are never listed. Share a room name and password with your
+        crew — up to 6 players. Password: exactly 8 characters with an
+        uppercase, a lowercase, a number and a symbol.
+      </p>
+      <label>Room name
+        <input id="mpRoom" maxlength="20" placeholder="3–20 letters, numbers, _ or -" autocomplete="off">
+      </label>
+      <label>Username
+        <input id="mpUser" maxlength="16" placeholder="3–16 letters, numbers, _ or -" autocomplete="off">
+      </label>
+      <label>Password
+        <input id="mpPass" type="password" maxlength="8" placeholder="e.g. Dr1ft!xy" autocomplete="off">
+      </label>
+      <div class="mpBtns">
+        <button id="mpCreate">Create room</button>
+        <button id="mpJoin">Join by name</button>
+      </div>
+      <div id="mpMsg"></div>
+      <div class="mpBtns">
+        <button id="mpLeave" hidden>Leave room</button>
+        <button id="mpClose">Close</button>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="js/main.js"></script>

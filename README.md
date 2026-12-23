@@ -1,10 +1,10 @@
 # Driftropolis — Endless-City Drift Racer
 
-A singleplayer, browser-based 3D racing simulator set in an infinite,
-procedurally generated city. Drive, drift, and weave through AI traffic that
-actually follows traffic laws — all running in the browser with no build step,
-no game engine, and no asset files. Everything you see and hear is generated
-in code.
+A browser-based 3D racing simulator set in an infinite, procedurally
+generated city. Drive, drift, and weave through AI traffic that actually
+follows traffic laws — solo, or with friends in private rooms — all running
+with no build step, no game engine, and no asset files. Everything you see and
+hear is generated in code.
 
 ## Features
 
@@ -29,6 +29,31 @@ in code.
   intersections, and can be rear-ended — car-on-car collisions use impulse exchange.
 - Traffic density and spawn range scale with the render-distance slider, while
   the ring of traffic right next to you stays dense at every setting.
+
+### Destructible props
+- Trees and traffic-light poles have physics: bump one at **10 kph or faster**
+  and it snaps — the prop is replaced by a lightweight free rigid body.
+- Debris tumbles, bounces off the ground and buildings, and can be slammed
+  around again by cars (cars feel a small scrub; debris takes the impulse).
+- Slow bumps (< 10 kph) just bounce your car off — nothing breaks.
+- Debris is culled when you drive away or too many bodies exist, and in
+  multiplayer every smash is relayed so all players see the same wreckage.
+
+### Multiplayer — private rooms
+- Up to **6 players per room**. Each player picks a username (shown on a
+  nameplate floating above their car) and a room password (8 characters:
+  uppercase, lowercase, digits, special symbols).
+- Rooms are **never listed** — nobody can browse open rooms. A room is found
+  only by exact name search plus password, and a failed join gives one vague
+  message ("Room not found, wrong password, or full.") so rooms can't be
+  enumerated.
+- Client-authoritative networking: each client streams its car state at 20 Hz;
+  the server validates/clamps everything and relays it to room members
+  (remote cars are interpolated ~150 ms behind for smoothness).
+- The city is deterministic, so only car states and prop-break events are
+  synced — no world data ever travels.
+- Connections survive tunnel idle timeouts (server pings every 25 s) and the
+  client auto-reconnects and silently re-joins with remembered credentials.
 
 ### Sound (fully synthesized)
 - No audio files: engine note tracks speed/RPM/throttle, tire squeal tracks
@@ -63,16 +88,43 @@ in code.
 
 ## Running it
 
-No build step — serve the folder with any static file server and open it in a browser:
+**Singleplayer** — no build step; serve the folder with any static file server
+and open it in a browser:
 
 ```sh
 python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
+**With multiplayer** — run the bundled Node server, which serves the same
+static game *and* the WebSocket endpoint on one port (default **8787**):
+
+```sh
+cd server
+npm install          # installs 'ws'
+node server.js      # or: PORT=9000 node server.js
+# then open http://localhost:8787 and click "Multiplayer"
+```
+
+Rooms only work when the game is served by this server (or a proxy that
+forwards WebSocket upgrades to it). A plain static server such as
+`python3 -m http.server` has no `/ws` endpoint — the game detects this and
+tells you when you try to create or join.
+
+**Deployment behind a Cloudflare tunnel** — point the existing tunnel at the
+server's port; one route covers both the game and `/ws` (Cloudflare proxies
+WebSockets on all plans):
+
+```sh
+cloudflared tunnel --url http://localhost:8787
+```
+
+No extra infrastructure is needed: static files and multiplayer share the
+single public route.
+
 Three.js (r160) is loaded from a CDN via an import map, so the first load needs
 an internet connection. Everything else — world generation, physics, traffic,
-audio — is hand-written in this repo.
+audio, multiplayer — is hand-written in this repo.
 
 ## Project structure
 
@@ -84,10 +136,13 @@ js/main.js        Renderer, scene, sun, chase/free-look camera, input, game loop
 js/world.js       Procedural city: chunks, roads, buildings, lights, LOD tiers
 js/car.js         Player car: arcade physics, gearbox, building collision
 js/traffic.js     AI cars: spawning, lane driving, light rules, collisions
+js/debris.js      Breakable props as free rigid bodies (tumble, bounce, impulses)
+js/net.js         Multiplayer client: connect/reconnect, 20 Hz state stream, nameplates
 js/hud.js         Canvas speedometer
 js/sound.js       Web Audio synthesis (engine, squeal, horn, shifts, impacts)
 js/textures.js    Procedural road/building textures
 js/ui.js          Toast notifications
+server/server.js  Node + ws server: static hosting, rooms, auth, state relay
 ```
 
 ## Roles
@@ -95,8 +150,9 @@ js/ui.js          Toast notifications
 **The AI (local Qwen4 model):** wrote the code for nearly everything in this
 repo — the Three.js rendering setup, the chunked city generator with its LOD
 tiers, the arcade drift physics and gearbox, the rule-driven traffic AI, the
-fully synthesized audio, the HUD, and the camera systems. It also handled
-iterative debugging from reported symptoms (like the traffic-disappearing-at-
+fully synthesized audio, the HUD, the camera systems, the breakable-prop rigid
+bodies, and the private-room multiplayer (Node/ws server plus client). It also
+handled iterative debugging from reported symptoms (like the traffic-disappearing-at-
 range bug), ran browser-based verification passes after each change, and kept
 each feature committed in small, reviewable steps.
 

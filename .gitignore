@@ -1,0 +1,6 @@
+# Dependencies — installed per-machine, never committed
+server/node_modules/
+
+# Logs and OS noise
+*.log
+.DS_Store

@@ -62,6 +62,22 @@ export const LIGHT_CYCLE = [
 ];
 export const LIGHT_PERIOD = LIGHT_CYCLE.reduce((s, e) => s + e.dur, 0); // 23 s
 
+// --- breakable props (trees, traffic-light poles) ---
+// A car hitting one at or above this speed smashes it into a free rigid body.
+export const BREAK_SPEED_KMH = 10;          // break threshold
+export const BREAK_SPEED = BREAK_SPEED_KMH / 3.6; // m/s (~2.78)
+export const DEBRIS_MAX = 120;              // free bodies kept alive (oldest culled)
+export const DEBRIS_KEEP_DIST = 240;        // bodies farther than this are culled
+
+// --- multiplayer ---
+export const MP_MAX_PLAYERS = 6;
+export const MP_SEND_HZ = 20;               // local car state broadcast rate
+export const MP_INTERP_LAG = 0.15;          // remote-car interpolation buffer (s)
+
+export const PLAYER_COLORS = [
+  0xd23b2f, 0x2f6fb3, 0x3f9e4d, 0xd9b23c, 0x8a5fc9, 0xd97b2f,
+];
+
 export const AI_COLORS = [
   0x2f6fb3, 0x3f9e4d, 0xd9b23c, 0xb8433f, 0x8a5fc9,
   0x444a52, 0xc7cdd6, 0x2b8a8a, 0xd97b2f, 0x6b7f94,
