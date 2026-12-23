@@ -3,7 +3,7 @@
 // the player), and turn at intersections. Rule-driven, no baked paths.
 import * as THREE from 'three';
 import {
-  BLOCK, ROAD_HALF, LANE_OFF, AI_COUNT, AI_COLORS,
+  BLOCK, ROAD_HALF, LANE_OFF, AI_COUNT, AI_COUNT_MAX, AI_COLORS,
   AI_DESPAWN_DIST, AI_SPAWN_MIN, AI_SPAWN_MAX,
 } from './config.js';
 import { lightStateAt } from './world.js';
@@ -40,6 +40,10 @@ export class AICar {
     this.speed = 0;
     this.cruise = 10;
     this.mode = 'drive';
+    // spawn ring / despawn radius, rescaled by Traffic.setScale (render distance)
+    this.spawnMin = AI_SPAWN_MIN;
+    this.spawnMax = AI_SPAWN_MAX;
+    this.despawn = AI_DESPAWN_DIST;
   }
 
   // world position implied by (axis, dir, line, along)
@@ -60,7 +64,7 @@ export class AICar {
   spawn(px, pz, others) {
     for (let attempt = 0; attempt < 12; attempt++) {
       const ang = Math.random() * Math.PI * 2;
-      const dist = AI_SPAWN_MIN + Math.random() * (AI_SPAWN_MAX - AI_SPAWN_MIN);
+      const dist = this.spawnMin + Math.random() * (this.spawnMax - this.spawnMin);
       const tx = px + Math.cos(ang) * dist;
       const tz = pz + Math.sin(ang) * dist;
 
@@ -164,7 +168,7 @@ export class AICar {
     const p = this._pos(_tmp);
     const ddx = p.x - px;
     const ddz = p.z - pz;
-    if (ddx * ddx + ddz * ddz > AI_DESPAWN_DIST * AI_DESPAWN_DIST) {
+    if (ddx * ddx + ddz * ddz > this.despawn * this.despawn) {
       this.active = false;
       this.mesh.visible = false;
       return;
@@ -250,12 +254,52 @@ export class AICar {
 
 export class Traffic {
   constructor(scene) {
+    this.scene = scene;
     this.cars = [];
-    for (let i = 0; i < AI_COUNT; i++) this.cars.push(new AICar(scene));
+    this.scale = 1;
+    this.count = AI_COUNT;
+    this.grow(this.count);
+  }
+
+  // Render-distance multiplier: scale the spawn ring, the despawn radius and
+  // the number of AI cars. The pool grows on demand (capped at AI_COUNT_MAX);
+  // shrinking the scale retires surplus cars on the next update.
+  setScale(mult) {
+    this.scale = mult;
+    this.count = Math.min(AI_COUNT_MAX, Math.round(AI_COUNT * mult));
+    this._applyRadii();
+    this.grow(this.count);
+    for (let i = this.count; i < this.cars.length; i++) {
+      const c = this.cars[i];
+      if (c.active) {
+        c.active = false;
+        c.mesh.visible = false;
+      }
+    }
+  }
+
+  _applyRadii() {
+    for (const c of this.cars) {
+      c.spawnMin = AI_SPAWN_MIN * this.scale;
+      c.spawnMax = AI_SPAWN_MAX * this.scale;
+      c.despawn = AI_DESPAWN_DIST * this.scale;
+    }
+  }
+
+  grow(n) {
+    while (this.cars.length < n) {
+      const c = new AICar(this.scene);
+      c.spawnMin = AI_SPAWN_MIN * this.scale;
+      c.spawnMax = AI_SPAWN_MAX * this.scale;
+      c.despawn = AI_DESPAWN_DIST * this.scale;
+      this.cars.push(c);
+    }
   }
 
   populate(px, pz) {
-    for (const c of this.cars) {
+    // only fill up to the scaled target count; surplus pool cars stay retired
+    for (let i = 0; i < this.count; i++) {
+      const c = this.cars[i];
       if (!c.active) c.spawn(px, pz, this.cars);
     }
   }

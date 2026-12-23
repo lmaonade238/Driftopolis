@@ -1,6 +1,9 @@
 // Entry point: renderer, scene, sun, chase camera, input and the game loop.
 import * as THREE from 'three';
-import { SUN_DIR, SKY_COLOR, FOG_NEAR, FOG_FAR } from './config.js';
+import {
+  SUN_DIR, SKY_COLOR, FOG_NEAR, FOG_FAR, CAM_FAR,
+  SUN_SQUARE_DIST, SUN_SQUARE_SIZE, SUN_SQUARE_COLOR, SUN_SQUARE_ELEV_DEG,
+} from './config.js';
 import { World } from './world.js';
 import { PlayerCar } from './car.js';
 import { Traffic } from './traffic.js';
@@ -41,6 +44,24 @@ scene.add(sun.target);
 const hemi = new THREE.HemisphereLight(0xcfe4f7, 0x6f7a68, 0.75);
 scene.add(hemi);
 
+// The sun itself: a plain white-yellowish square in the eastern sky. It rides
+// along with the camera, ignores fog and is never culled, so the render-
+// distance slider never affects it. Kept out of all shadow logic. Azimuth
+// follows the light direction; elevation is lowered to stay in frame.
+const sunAz = Math.atan2(SUN_DIR[2], SUN_DIR[0]);
+const sunEl = SUN_SQUARE_ELEV_DEG * Math.PI / 180;
+const sunDirV = new THREE.Vector3(
+  Math.cos(sunEl) * Math.cos(sunAz),
+  Math.sin(sunEl),
+  Math.cos(sunEl) * Math.sin(sunAz),
+);
+const sunSquare = new THREE.Mesh(
+  new THREE.PlaneGeometry(SUN_SQUARE_SIZE, SUN_SQUARE_SIZE),
+  new THREE.MeshBasicMaterial({ color: SUN_SQUARE_COLOR, fog: false }),
+);
+sunSquare.frustumCulled = false;
+scene.add(sunSquare);
+
 // --- game objects ---------------------------------------------------------
 const world = new World(scene);
 const car = new PlayerCar(scene);
@@ -48,7 +69,7 @@ const traffic = new Traffic(scene);
 const speedo = new Speedometer(document.getElementById('speedoCanvas'));
 
 // --- chase camera ---------------------------------------------------------
-const cam = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 700);
+const cam = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, CAM_FAR);
 cam.position.set(car.pos.x - 10, 4.2, car.pos.z);
 const camTarget = new THREE.Vector3();
 const lookTarget = new THREE.Vector3();
@@ -165,6 +186,21 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
+// --- render distance slider: scales chunks, fog, camera range and traffic ---
+const rdSlider = document.getElementById('rdSlider');
+const rdValue = document.getElementById('rdValue');
+function applyRenderScale(mult) {
+  world.setScale(mult);
+  traffic.setScale(mult);
+  scene.fog.near = FOG_NEAR * mult;
+  scene.fog.far = FOG_FAR * mult;
+  cam.far = CAM_FAR * mult;
+  cam.updateProjectionMatrix();
+  rdValue.textContent = mult + 'x';
+}
+rdSlider.addEventListener('input', () => applyRenderScale(Number(rdSlider.value)));
+applyRenderScale(Number(rdSlider.value));
+
 // Warm the chunks the player starts in before the first frame.
 world.update(car.pos.x, car.pos.z);
 
@@ -204,6 +240,10 @@ function frame(now) {
   lookTarget.set(car.pos.x + fwd.x * 5, 1.4, car.pos.z + fwd.z * 5);
   cam.lookAt(lookTarget);
 
+  // Keep the sun square parked in the eastern sky, facing the camera.
+  sunSquare.position.copy(cam.position).addScaledVector(sunDirV, SUN_SQUARE_DIST);
+  sunSquare.lookAt(cam.position);
+
   // Sound: engine follows speed + throttle, squeal follows the lateral slide.
   const lat = Math.abs(car.vel.x * -Math.cos(car.heading) + car.vel.z * Math.sin(car.heading));
   sound.updateEngine(dt, {
@@ -219,4 +259,4 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 // Debug/testing handle (harmless in normal play).
-window.__city = { car, world, traffic, speedo, cam, sound };
+window.__city = { car, world, traffic, speedo, cam, sound, renderer, sunSquare, applyRenderScale };

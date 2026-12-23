@@ -21,10 +21,17 @@ export const GEAR_SHIFT_CD = 0.35;   // minimum seconds between shifts (up or do
 export const SHIFT_JOLT = [3.2, 2.6, 2.1, 1.6, 1.2, 0.9];     // instant speed kick on upshift (m/s)
 
 // --- streaming / rendering ---
-export const CHUNK_RADIUS = 2;    // keep (2R+1)^2 chunks alive around player
+// The render-distance slider multiplies every distance below by its value
+// (1x..10x), so chunks, fog, camera range, traffic and AI all scale together.
+export const CHUNK_RADIUS = 2;    // keep (2R+1)^2 chunks alive around player at 1x
+export const DETAIL_R = 2;        // chunks within this Chebyshev radius: full detail
+export const MID_R = 6;           // up to here: no trees; beyond: merged far-LOD chunks
+export const CHUNK_BUILD_BUDGET = 48; // max chunk builds per frame (smooth streaming)
 export const FOG_NEAR = 90;
 export const FOG_FAR = 230;
+export const CAM_FAR = 700;       // camera far plane (scales with render distance)
 export const AI_COUNT = 34;
+export const AI_COUNT_MAX = 120;  // traffic pool cap when the render scale grows
 export const AI_DESPAWN_DIST = 210;
 export const AI_SPAWN_MIN = 55;
 export const AI_SPAWN_MAX = 150;
@@ -32,6 +39,16 @@ export const AI_SPAWN_MAX = 150;
 // --- sun: daytime, east, 9 AM angle (~40 deg elevation, slightly south of due east) ---
 export const SUN_DIR = [0.88, 0.66, 0.22]; // normalized-ish direction FROM origin TO sun
 export const SKY_COLOR = 0x9dc7ee;
+
+// --- sun square: plain white-yellowish square in the sky, exempt from
+// render distance (no fog, never culled, rides along with the camera) ---
+export const SUN_SQUARE_DIST = 600;      // meters in front of the camera
+export const SUN_SQUARE_SIZE = 14;       // meters across -> ~1.3 deg of sky
+export const SUN_SQUARE_COLOR = 0xfff6d8;
+// Visual elevation. The chase camera pitches ~11 deg down, so the light's
+// 36 deg elevation would sit above the top of the screen; the square keeps
+// the light's azimuth but rides lower so it stays visible heading east.
+export const SUN_SQUARE_ELEV_DEG = 15;
 
 // --- traffic light cycle (seconds) ---
 // green NS -> yellow NS -> all red -> green EW -> yellow EW -> all red

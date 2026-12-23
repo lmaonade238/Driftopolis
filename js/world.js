@@ -2,7 +2,10 @@
 // traffic lights, buildings (with collision AABBs) and trees. Deterministic
 // per-chunk seeding so chunks look identical when revisited.
 import * as THREE from 'three';
-import { BLOCK, ROAD_HALF, CHUNK_RADIUS, LIGHT_CYCLE, LIGHT_PERIOD } from './config.js';
+import {
+  BLOCK, ROAD_HALF, CHUNK_RADIUS, DETAIL_R, MID_R, CHUNK_BUILD_BUDGET,
+  LIGHT_CYCLE, LIGHT_PERIOD,
+} from './config.js';
 import {
   makeRoadTexture, makeIntersectionTexture, makeFacadeTexture, makeSidewalkTexture,
 } from './textures.js';
@@ -52,6 +55,55 @@ const mat = {
 
 const BUILDING_TINTS = [0xe8e2d4, 0xd9c8a8, 0xc7ccd4, 0xb99a86, 0xa8b6c2, 0xcfd8c9, 0xe0c9b0];
 
+// Far LOD: plain vertex-colored chunks (2 meshes each) so 10x render distance
+// stays cheap. Colors approximate the textured look up close.
+const FAR_ROAD_COLOR = new THREE.Color(0x3a3d42);   // matches road asphalt
+const FAR_WALK_COLOR = new THREE.Color(0xb7b5ae);   // matches sidewalk concrete
+
+const farMat = {
+  ground: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 }),
+  build: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }),
+};
+
+// Concatenate transformed geometries into one vertex-colored BufferGeometry.
+function mergeColored(parts) {
+  let vCount = 0, iCount = 0;
+  for (const p of parts) {
+    vCount += p.geo.attributes.position.count;
+    iCount += p.geo.index ? p.geo.index.count : p.geo.attributes.position.count;
+  }
+  const pos = new Float32Array(vCount * 3);
+  const nor = new Float32Array(vCount * 3);
+  const col = new Float32Array(vCount * 3);
+  const idx = new Uint32Array(iCount);
+  let vo = 0, io = 0;
+  for (const p of parts) {
+    const g = p.geo;
+    const n = g.attributes.position.count;
+    pos.set(g.attributes.position.array, vo * 3);
+    nor.set(g.attributes.normal.array, vo * 3);
+    for (let i = 0; i < n; i++) {
+      col[(vo + i) * 3] = p.color.r;
+      col[(vo + i) * 3 + 1] = p.color.g;
+      col[(vo + i) * 3 + 2] = p.color.b;
+    }
+    if (g.index) {
+      for (let i = 0; i < g.index.count; i++) idx[io + i] = g.index.array[i] + vo;
+      io += g.index.count;
+    } else {
+      for (let i = 0; i < n; i++) idx[io + i] = i + vo;
+      io += n;
+    }
+    vo += n;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+
 // ---------------------------------------------------- traffic light phase
 // Returns { x: 'g'|'y'|'r', z: 'g'|'y'|'r' } for grid intersection (ix, iz).
 export function lightStateAt(ix, iz, time) {
@@ -79,32 +131,59 @@ const DARK = { g: 0x0f3316, y: 0x3a2e07, r: 0x3a1010 };
 export class World {
   constructor(scene) {
     this.scene = scene;
-    this.chunks = new Map();       // key -> { group, aabbs, lights }
+    this.chunks = new Map();       // key -> { group|meshes, tier, aabbs, lights }
     this.aabbs = [];               // building collision boxes (world space)
     this.litIntersections = [];    // visual light registry
+    this.scale = 1;                // render-distance multiplier (slider, 1..10)
+    this.budget = CHUNK_BUILD_BUDGET;
+  }
+
+  // Render-distance multiplier: rescales the chunk ring; update() then grows
+  // or sheds chunks (and rebuilds any whose LOD tier changed) automatically.
+  setScale(mult) {
+    this.scale = mult;
   }
 
   update(px, pz) {
     const pcx = Math.floor(px / BLOCK);
     const pcz = Math.floor(pz / BLOCK);
-    const R = CHUNK_RADIUS;
+    const R = Math.max(CHUNK_RADIUS, Math.round(CHUNK_RADIUS * this.scale));
     const keep = new Set();
+    const missing = [];
 
     for (let dx = -R; dx <= R; dx++) {
       for (let dz = -R; dz <= R; dz++) {
         const cx = pcx + dx, cz = pcz + dz;
         const key = cx + ',' + cz;
         keep.add(key);
-        if (!this.chunks.has(key)) this._build(cx, cz, key);
+        const d = Math.max(Math.abs(dx), Math.abs(dz));
+        const tier = d <= DETAIL_R ? 'full' : (d <= MID_R ? 'mid' : 'far');
+        const cur = this.chunks.get(key);
+        if (!cur) missing.push({ cx, cz, key, tier, d });
+        else if (cur.tier !== tier) {
+          this._remove(key, cur);
+          missing.push({ cx, cz, key, tier, d });
+        }
       }
     }
     for (const [key, chunk] of this.chunks) {
       if (!keep.has(key)) this._remove(key, chunk);
     }
+
+    // Build the nearest missing chunks first, a few per frame so switching
+    // the slider (or driving fast) streams smoothly instead of hitching.
+    if (missing.length) {
+      missing.sort((a, b) => a.d - b.d);
+      const n = Math.min(this.budget, missing.length);
+      for (let i = 0; i < n; i++) {
+        this._build(missing[i].cx, missing[i].cz, missing[i].key, missing[i].tier);
+      }
+    }
   }
 
   _remove(key, chunk) {
-    this.scene.remove(chunk.group);
+    const roots = chunk.group ? [chunk.group] : chunk.meshes;
+    for (const o of roots) this.scene.remove(o);
     for (const b of chunk.aabbs) {
       const i = this.aabbs.indexOf(b);
       if (i >= 0) this.aabbs.splice(i, 1);
@@ -113,21 +192,24 @@ export class World {
       const i = this.litIntersections.indexOf(l);
       if (i >= 0) this.litIntersections.splice(i, 1);
     }
-    chunk.group.traverse((o) => {
-      if (!o.isMesh) return;
-      if (o.userData.ownedGeo) o.geometry.dispose();
-      const mats = Array.isArray(o.material) ? o.material : [o.material];
-      for (const m of mats) {
-        if (m && m.userData && m.userData.ownedMat) {
-          if (m.map) m.map.dispose();
-          m.dispose();
+    for (const o of roots) {
+      o.traverse((mesh) => {
+        if (!mesh.isMesh) return;
+        if (mesh.userData.ownedGeo) mesh.geometry.dispose();
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (m && m.userData && m.userData.ownedMat) {
+            if (m.map) m.map.dispose();
+            m.dispose();
+          }
         }
-      }
-    });
+      });
+    }
     this.chunks.delete(key);
   }
 
-  _build(cx, cz, key) {
+  _build(cx, cz, key, tier) {
+    if (tier === 'far') { this._buildFar(cx, cz, key); return; }
     const rnd = mulberry32((cx * 341291 + cz * 8191) | 0);
     const group = new THREE.Group();
     const aabbs = [];
@@ -205,7 +287,9 @@ export class World {
     }
 
     // --- trees along the sidewalk ring (away from intersection corners) ---
-    for (let i = 0; i < 3; i++) {
+    // Mid-LOD chunks skip trees: they sit far enough that fog hides the loss.
+    if (tier === 'full') {
+      for (let i = 0; i < 3; i++) {
       const edge = Math.floor(rnd() * 4);
       const treeInset = 8; // 2 m inside the slab edge (slab starts 6 m from road centerline)
       const t = 12 + rnd() * (BLOCK - 24);
@@ -225,6 +309,7 @@ export class World {
       tree.add(trunk, canopy);
       tree.position.set(tx, 0.12, tz);
       group.add(tree);
+      }
     }
 
     // --- traffic lights: two poles on diagonal corners of the intersection ---
@@ -232,9 +317,74 @@ export class World {
     lights.push(this._makeSignal(ox, oz, -1, -1, group));
 
     this.scene.add(group);
-    this.chunks.set(key, { group, aabbs, lights });
+    this.chunks.set(key, { group, tier, aabbs, lights });
     this.aabbs.push(...aabbs);
     this.litIntersections.push(...lights);
+  }
+
+  // Far LOD: one merged vertex-colored ground mesh (roads + intersection +
+  // sidewalk slab) plus one merged mesh for the buildings. No trees, signals
+  // or collision AABBs — far chunks always sit >300 m from the player, so the
+  // car can never touch them, and fog hides the missing detail. The building
+  // layout consumes the exact same RNG sequence as _build, so a chunk looks
+  // identical when it streams back into full/mid detail.
+  _buildFar(cx, cz, key) {
+    const rnd = mulberry32((cx * 341291 + cz * 8191) | 0);
+    const ox = cx * BLOCK, oz = cz * BLOCK;
+    const groundParts = [];
+    const buildParts = [];
+
+    const M = (x, y, z, ry) => new THREE.Matrix4().makeRotationY(ry || 0).setPosition(x, y, z);
+    const put = (g, m, color) => groundParts.push({ geo: g.clone().applyMatrix4(m), color });
+
+    put(geo.road, M(ox + BLOCK / 2, 0.02, oz), FAR_ROAD_COLOR);
+    put(geo.road, M(ox, 0.02, oz + BLOCK / 2, Math.PI / 2), FAR_ROAD_COLOR);
+    put(geo.inter, M(ox, 0.03, oz), FAR_ROAD_COLOR);
+    put(geo.sidewalk, M(ox + BLOCK / 2, 0.06, oz + BLOCK / 2), FAR_WALK_COLOR);
+
+    // --- buildings: same deterministic layout as full-detail chunks ---
+    const coreMin = ox + (BLOCK - BUILD_ZONE) / 2;
+    const coreMinZ = oz + (BLOCK - BUILD_ZONE) / 2;
+    const placed = [];
+    const nLots = rnd() < 0.12 ? 0 : 2 + Math.floor(rnd() * 3);
+    for (let i = 0; i < nLots; i++) {
+      const w = rnd() < 0.3 ? 16 + rnd() * 12 : 7 + rnd() * 9;
+      const d = rnd() < 0.5 ? 10 + rnd() * 14 : 7 + rnd() * 9;
+      if (w > BUILD_ZONE - 3 || d > BUILD_ZONE - 3) continue;
+      let mx = 0, mz = 0, ok = false;
+      for (let tries = 0; tries < 16 && !ok; tries++) {
+        mx = coreMin + 1 + rnd() * (BUILD_ZONE - 2 - w);
+        mz = coreMinZ + 1 + rnd() * (BUILD_ZONE - 2 - d);
+        ok = true;
+        for (const r of placed) {
+          if (mx < r.x1 + 1.5 && mx + w > r.x0 - 1.5 &&
+              mz < r.z1 + 1.5 && mz + d > r.z0 - 1.5) { ok = false; break; }
+        }
+      }
+      if (!ok) continue;
+      placed.push({ x0: mx, z0: mz, x1: mx + w, z1: mz + d });
+      const bx = mx + w / 2, bz = mz + d / 2;
+      const h = rnd() < 0.22 ? 26 + rnd() * rnd() * 48 : 6 + rnd() * 15;
+
+      rnd(); // facade pick — kept for RNG parity with the full-detail chunk
+      const tint = new THREE.Color(BUILDING_TINTS[Math.floor(rnd() * BUILDING_TINTS.length)]);
+      tint.lerp(new THREE.Color(0xffffff), 0.28); // lighter, facade-like at distance
+      const g = new THREE.BoxGeometry(w, h, d);
+      g.translate(bx, 0.12 + h / 2, bz);
+      buildParts.push({ geo: g, color: tint });
+    }
+
+    const meshes = [];
+    const ground = new THREE.Mesh(mergeColored(groundParts), farMat.ground);
+    ground.userData.ownedGeo = true;
+    meshes.push(ground);
+    if (buildParts.length) {
+      const builds = new THREE.Mesh(mergeColored(buildParts), farMat.build);
+      builds.userData.ownedGeo = true;
+      meshes.push(builds);
+    }
+    for (const m of meshes) this.scene.add(m);
+    this.chunks.set(key, { meshes, tier: 'far', aabbs: [], lights: [] });
   }
 
   _makeSignal(ix, iz, sx, sz, group) {

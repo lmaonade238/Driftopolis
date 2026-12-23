@@ -27,6 +27,14 @@
       <div class="row"><b>H</b><span>horn</span></div>
       <div class="row"><b>M</b><span>mute / unmute sound</span></div>
       <div class="hint">or click the speedometer to switch units</div>
+      <div id="rdWrap">
+        <div class="rdLabel">
+          <span>Render distance</span>
+          <b id="rdValue">1x</b>
+        </div>
+        <input id="rdSlider" type="range" min="1" max="10" step="1" value="1">
+        <div class="rdTicks"><span>1x</span><span>10x</span></div>
+      </div>
     </div>
     <div id="speedo" title="Click to switch km/h / mph">
       <canvas id="speedoCanvas" width="260" height="260"></canvas>
