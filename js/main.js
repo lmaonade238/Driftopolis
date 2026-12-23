@@ -71,19 +71,48 @@ function readInput() {
   };
 }
 
-// Player is indestructible and AI cars yield, but keep a physical separation
-// so the player cannot drive through traffic.
-const PUSH_R = 4.2;
-function separateFromTraffic() {
+// Car-on-car collision physics: equal-mass impulse exchange between the
+// player and AI cars. The faster the two are closing, the more both lose.
+const PUSH_R = 4.2;         // contact radius (~two car widths)
+const RESTITUTION = 0.25;   // slight bounce so hits feel physical
+const MAX_DV = 26;          // cap on per-car speed change from one hit (m/s)
+const AI_SPEED_CAP = 35;    // an AI car can't be launched past this (m/s)
+const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function collideWithTraffic() {
   for (const c of traffic.cars) {
-    if (!c.active) continue;
+    if (!c.active || c.mode === 'turn') continue;
     const dx = car.pos.x - c.mesh.position.x;
     const dz = car.pos.z - c.mesh.position.z;
     const d2 = dx * dx + dz * dz;
     if (d2 > PUSH_R * PUSH_R || d2 < 1e-6) continue;
     const d = Math.sqrt(d2);
-    car.pos.x += (dx / d) * (PUSH_R - d);
-    car.pos.z += (dz / d) * (PUSH_R - d);
+    const nx = dx / d, nz = dz / d;   // contact normal: AI -> player
+    const overlap = PUSH_R - d;
+
+    // AI car velocity in world space (it always moves along its heading)
+    const ah = c.headingOf();
+    const fx = Math.sin(ah), fz = Math.cos(ah);
+    const avx = fx * c.speed, avz = fz * c.speed;
+
+    // push apart: player takes 60% of the separation, AI 40% along its lane
+    car.pos.x += nx * overlap * 0.6;
+    car.pos.z += nz * overlap * 0.6;
+    if (c.axis === 'x') c.along -= nx * overlap * 0.4;
+    else c.along -= nz * overlap * 0.4;
+
+    // closing speed along the normal; skip if already separating
+    const vrel = (car.vel.x - avx) * nx + (car.vel.z - avz) * nz;
+    if (vrel >= 0) continue;
+
+    // equal-mass impulse: dv = -(1 + e) * vrel / 2 along the normal
+    const dv = clampN(-(1 + RESTITUTION) * vrel * 0.5, 0, MAX_DV);
+    car.vel.x += nx * dv;
+    car.vel.z += nz * dv;
+
+    // the AI feels the equal-and-opposite impulse along its travel direction
+    const dvAlong = -(nx * fx + nz * fz) * dv;
+    c.speed = clampN(c.speed + dvAlong, 0, AI_SPEED_CAP);
   }
 }
 
@@ -108,7 +137,7 @@ function frame(now) {
   world.update(car.pos.x, car.pos.z);       // stream chunks around the car
   car.update(dt, readInput());
   car.collideBuildings(world.aabbs);
-  separateFromTraffic();
+  collideWithTraffic();
   world.updateLights(simTime);
   traffic.update(dt, simTime, car.pos.x, car.pos.z, car.pos);
 

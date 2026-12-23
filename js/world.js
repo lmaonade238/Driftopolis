@@ -157,39 +157,50 @@ export class World {
     walk.receiveShadow = true;
     group.add(walk);
 
-    // --- buildings inside the 44x44 core (2x2 quadrants, some vacant) ---
+    // --- buildings: random footprints scattered inside the 44x44 core ---
     const coreMin = ox + (BLOCK - BUILD_ZONE) / 2; // = ox + 10
-    const half = BUILD_ZONE / 2;
-    for (let qx = 0; qx < 2; qx++) {
-      for (let qz = 0; qz < 2; qz++) {
-        if (rnd() < 0.15) continue; // vacant lot / plaza
-        const w = 13 + rnd() * 7;
-        const d = 13 + rnd() * 7;
-        const h = 8 + rnd() * rnd() * 46;
-        const qc = coreMin + qx * half + half / 2;
-        const qd = coreMin + qz * half + half / 2;
-        const bx = qc + (rnd() - 0.5) * (half - w);
-        const bz = qd + (rnd() - 0.5) * (half - d);
-
-        const facade = tex.facades[Math.floor(rnd() * tex.facades.length)].clone();
-        facade.needsUpdate = true;
-        facade.repeat.set(Math.max(1, Math.round(w / 7)), Math.max(1, Math.round(h / 9)));
-        const side = new THREE.MeshStandardMaterial({
-          map: facade, roughness: 0.85,
-          color: BUILDING_TINTS[Math.floor(rnd() * BUILDING_TINTS.length)],
-        });
-        const box = new THREE.Mesh(
-          new THREE.BoxGeometry(w, h, d),
-          [side, side, mat.roof, mat.roof, side, side],
-        );
-        box.position.set(bx, 0.12 + h / 2, bz);
-        box.castShadow = true;
-        box.receiveShadow = true;
-        side.userData.ownedMat = true; // per-building clone; safe to dispose on unload
-        box.userData.ownedGeo = true;
-        group.add(box);
-        aabbs.push({ minX: bx - w / 2, maxX: bx + w / 2, minZ: bz - d / 2, maxZ: bz + d / 2 });
+    const placed = []; // footprints already taken in this block {x0, z0, x1, z1}
+    const nLots = rnd() < 0.12 ? 0 : 2 + Math.floor(rnd() * 3); // plaza, or 2-4 buildings
+    for (let i = 0; i < nLots; i++) {
+      // random footprint size: mostly small blocks, occasional wide slab
+      const w = rnd() < 0.3 ? 16 + rnd() * 12 : 7 + rnd() * 9;   // 7-28 m
+      const d = rnd() < 0.5 ? 10 + rnd() * 14 : 7 + rnd() * 9;   // 7-24 m
+      if (w > BUILD_ZONE - 3 || d > BUILD_ZONE - 3) continue;
+      // random spot, rejection-sampled so footprints never overlap
+      let mx = 0, mz = 0, ok = false;
+      for (let tries = 0; tries < 16 && !ok; tries++) {
+        mx = coreMin + 1 + rnd() * (BUILD_ZONE - 2 - w);
+        mz = coreMin + 1 + rnd() * (BUILD_ZONE - 2 - d);
+        ok = true;
+        for (const r of placed) {
+          if (mx < r.x1 + 1.5 && mx + w > r.x0 - 1.5 &&
+              mz < r.z1 + 1.5 && mz + d > r.z0 - 1.5) { ok = false; break; }
+        }
       }
+      if (!ok) continue; // no room left without overlap
+      placed.push({ x0: mx, z0: mz, x1: mx + w, z1: mz + d });
+      const bx = mx + w / 2, bz = mz + d / 2;
+      // height: mostly low-rise with the odd tower -> ragged skyline
+      const h = rnd() < 0.22 ? 26 + rnd() * rnd() * 48 : 6 + rnd() * 15;
+
+      const facade = tex.facades[Math.floor(rnd() * tex.facades.length)].clone();
+      facade.needsUpdate = true;
+      facade.repeat.set(Math.max(1, Math.round(w / 7)), Math.max(1, Math.round(h / 9)));
+      const side = new THREE.MeshStandardMaterial({
+        map: facade, roughness: 0.85,
+        color: BUILDING_TINTS[Math.floor(rnd() * BUILDING_TINTS.length)],
+      });
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        [side, side, mat.roof, mat.roof, side, side],
+      );
+      box.position.set(bx, 0.12 + h / 2, bz);
+      box.castShadow = true;
+      box.receiveShadow = true;
+      side.userData.ownedMat = true; // per-building clone; safe to dispose on unload
+      box.userData.ownedGeo = true;
+      group.add(box);
+      aabbs.push({ minX: bx - w / 2, maxX: bx + w / 2, minZ: bz - d / 2, maxZ: bz + d / 2 });
     }
 
     // --- trees along the sidewalk ring (away from intersection corners) ---
