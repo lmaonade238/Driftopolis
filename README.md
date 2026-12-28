@@ -122,6 +122,20 @@ cloudflared tunnel --url http://localhost:8787
 No extra infrastructure is needed: static files and multiplayer share the
 single public route.
 
+**Deployment on the portfolio VM** — the game lives at
+`https://www.rishiportfolio.dev/driftopolis/` as part of the
+`portfolio-suite` Docker stack in the repo root. There, nginx serves the
+static game files from the repo mount and forwards `/driftopolis/ws` to the
+`driftopolis-server` container (this folder's Dockerfile, port 8787):
+
+```sh
+docker compose up -d --build driftopolis-server
+```
+
+The client derives the WebSocket path from the page URL, so the same
+`net.js` works both at the root locally (`/ws`) and under the proxy
+(`/driftopolis/ws`) — no configuration needed on either side.
+
 Three.js (r160) is loaded from a CDN via an import map, so the first load needs
 an internet connection. Everything else — world generation, physics, traffic,
 audio, multiplayer — is hand-written in this repo.
@@ -143,6 +157,7 @@ js/sound.js       Web Audio synthesis (engine, squeal, horn, shifts, impacts)
 js/textures.js    Procedural road/building textures
 js/ui.js          Toast notifications
 server/server.js  Node + ws server: static hosting, rooms, auth, state relay
+server/Dockerfile Container image for the portfolio-suite stack (ws server only)
 ```
 
 ## Roles

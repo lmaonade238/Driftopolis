@@ -1,10 +1,12 @@
-// Multiplayer client: connects to the /ws endpoint, joins a private room by
-// name search + password, broadcasts the local car ~20 Hz and renders remote
-// players (interpolated, with username nameplates above their cars).
+// Multiplayer client: connects to the WebSocket endpoint next to the page
+// (/ws when served by server/server.js locally, /driftopolis/ws behind the
+// nginx proxy in production), joins a private room by name + password,
+// broadcasts the local car ~30 Hz and renders remote players (interpolated,
+// dead-reckoned and eased, with username nameplates above their cars).
 // Auto-reconnects and silently re-joins after a dropped socket.
 import * as THREE from 'three';
 import { buildCarMesh } from './car.js';
-import { MP_SEND_HZ, MP_INTERP_LAG } from './config.js';
+import { MP_SEND_HZ, MP_INTERP_LAG, MP_EXTRAP_MAX, MP_FILTER_RATE } from './config.js';
 
 function makeNameplate(text) {
   const c = document.createElement('canvas');
@@ -37,7 +39,7 @@ export class Net {
     this.ws = null;
     this.id = null;
     this.room = null;
-    this.cars = new Map();     // id -> { mesh, plate, buf: [{t,x,z,h}] }
+    this.cars = new Map();     // id -> { mesh, buf: [{t,x,z,h}], last, shown, vx, vz, omega }
     this.sendAcc = 0;
     this.connected = false;
     this.creds = null;         // remembered for auto re-join
@@ -50,9 +52,12 @@ export class Net {
   connect() {
     if (this.ws) return;
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    // WS path mirrors the page's directory: /driftopolis/ -> /driftopolis/ws
+    // (nginx forwards that to the server), / -> /ws (standalone dev server).
+    const dir = location.pathname.replace(/[^/]*$/, '');
     let ws;
     try {
-      ws = new WebSocket(`${proto}://${location.host}/ws`);
+      ws = new WebSocket(`${proto}://${location.host}${dir}ws`);
     } catch {
       this._scheduleRetry();
       return;
@@ -86,7 +91,7 @@ export class Net {
         // plain static server that 404s /ws). Surface it — the buttons must
         // never do nothing silently.
         this._pending = null;
-        this.hooks.onError('Could not reach the multiplayer server. Start it with "node server/server.js" and open the URL it prints (default http://localhost:8787) — a plain static file server cannot do WebSockets.');
+        this.hooks.onError('Could not reach the multiplayer server. On the live site it runs as the "driftopolis-server" Docker container; locally start it with "node server/server.js" in driftopolis/server (see README).');
       }
       this._scheduleRetry();
     };
@@ -113,13 +118,15 @@ export class Net {
     this._updateRemote(dt, simTime);
   }
 
-  create(room, password, username) {
-    this.creds = { name: room, password, username };
+  // color: the hex picked in the modal. Untrusted — the server validates it
+  // and falls back to the first free color when the pick is taken.
+  create(room, password, username, color) {
+    this.creds = { name: room, password, username, color };
     this._request('create');
   }
 
-  join(room, password, username) {
-    this.creds = { name: room, password, username };
+  join(room, password, username, color) {
+    this.creds = { name: room, password, username, color };
     this._request('join');
   }
 
@@ -172,8 +179,31 @@ export class Net {
       case 'state': {
         const c = this.cars.get(m.id);
         if (!c) return;
-        c.buf.push({ t: performance.now() / 1000, x: m.x, z: m.z, h: m.h });
+        const t = performance.now() / 1000;
+        const prev = c.buf[c.buf.length - 1];
+        if (prev) {
+          // Dead-reckoning velocity + yaw, estimated from the last two
+          // samples and EMA-smoothed: arrival bursts through the tunnel make
+          // raw per-sample deltas noisy, and extrapolation needs stable ones.
+          const sdt = t - prev.t;
+          if (sdt > 1e-4 && sdt < 0.5) {
+            const vx = (m.x - prev.x) / sdt;
+            const vz = (m.z - prev.z) / sdt;
+            let dh = m.h - prev.h;
+            while (dh > Math.PI) dh -= Math.PI * 2;
+            while (dh < -Math.PI) dh += Math.PI * 2;
+            const w = dh / sdt;
+            if (!c.hasVel) { c.vx = vx; c.vz = vz; c.omega = w; c.hasVel = true; }
+            else {
+              c.vx = c.vx * 0.6 + vx * 0.4;
+              c.vz = c.vz * 0.6 + vz * 0.4;
+              c.omega = c.omega * 0.6 + w * 0.4;
+            }
+          }
+        }
+        c.buf.push({ t, x: m.x, z: m.z, h: m.h });
         if (c.buf.length > 30) c.buf.splice(0, c.buf.length - 30);
+        c.last = t; // freshness = newest packet arrival, not the render clock
         break;
       }
       case 'prop':
@@ -188,10 +218,16 @@ export class Net {
     const plate = makeNameplate(name);
     mesh.add(plate);
     mesh.position.set(this.car.pos.x, 0, this.car.pos.z + 8);
+    // Hidden until the first state sample pins it down: spawning at a
+    // placeholder next to the local car would teleport on the first packet.
+    mesh.visible = false;
     this.scene.add(mesh);
     // last = now: the staleness cull must not delete the car before its
-    // first state packet (~50 ms) arrives.
-    this.cars.set(id, { mesh, buf: [], last: performance.now() / 1000 });
+    // first state packet (~33 ms) arrives.
+    this.cars.set(id, {
+      mesh, buf: [], last: performance.now() / 1000,
+      shown: false, vx: 0, vz: 0, omega: 0, hasVel: false,
+    });
   }
 
   _removeCar(id) {
@@ -206,35 +242,67 @@ export class Net {
   }
 
   // Render remote cars MP_INTERP_LAG behind the live stream so motion is
-  // smooth despite packet jitter.
+  // smooth despite packet jitter. Three guards on top of plain interpolation:
+  //  - dead reckoning: when packets stall, the car keeps moving along its
+  //    last velocity/yaw (capped at MP_EXTRAP_MAX, then holds position);
+  //  - exponential easing toward the computed target, so any residual jump —
+  //    burst recovery, extrapolation snap-back — becomes a short glide;
+  //  - the first sample pins the car exactly, so spawning never teleports.
   _updateRemote(dt, simTime) {
     const now = performance.now() / 1000;
+    const k = 1 - Math.exp(-MP_FILTER_RATE * dt);
     for (const c of this.cars.values()) {
       if (c.buf.length === 0) continue;
-      // target time: newest sample minus interpolation lag
-      const newest = c.buf[c.buf.length - 1];
-      const target = newest.t - MP_INTERP_LAG;
-      // find the two samples bracketing the target
-      let a = c.buf[0], b = c.buf[0];
-      for (let i = 0; i < c.buf.length - 1; i++) {
-        if (c.buf[i].t <= target && c.buf[i + 1].t >= target) {
-          a = c.buf[i]; b = c.buf[i + 1];
-          break;
-        }
+
+      if (!c.shown) {
+        const s = c.buf[0];
+        c.mesh.position.set(s.x, 0, s.z);
+        c.mesh.rotation.y = s.h;
+        c.shown = true;
+        c.mesh.visible = true;
       }
-      const span = b.t - a.t;
-      const f = span > 1e-6 ? Math.min(1, Math.max(0, (target - a.t) / span)) : 1;
-      const x = a.x + (b.x - a.x) * f;
-      const z = a.z + (b.z - a.z) * f;
-      // shortest-arc heading blend
-      let dh = b.h - a.h;
+
+      const newest = c.buf[c.buf.length - 1];
+      const target = now - MP_INTERP_LAG;
+      let x, z, h;
+      if (target >= newest.t) {
+        // Stream stalled: extrapolate from the newest sample, bounded.
+        const ex = Math.min(target - newest.t, MP_EXTRAP_MAX);
+        x = newest.x + c.vx * ex;
+        z = newest.z + c.vz * ex;
+        h = newest.h + c.omega * ex;
+      } else if (target <= c.buf[0].t) {
+        const s = c.buf[0];
+        x = s.x; z = s.z; h = s.h;
+      } else {
+        // Interpolate the two samples bracketing the target time.
+        let a = c.buf[0], b = c.buf[0];
+        for (let i = 0; i < c.buf.length - 1; i++) {
+          if (c.buf[i].t <= target && c.buf[i + 1].t >= target) {
+            a = c.buf[i]; b = c.buf[i + 1];
+            break;
+          }
+        }
+        const span = b.t - a.t;
+        const f = span > 1e-6 ? Math.min(1, Math.max(0, (target - a.t) / span)) : 1;
+        x = a.x + (b.x - a.x) * f;
+        z = a.z + (b.z - a.z) * f;
+        // shortest-arc heading blend
+        let dh = b.h - a.h;
+        while (dh > Math.PI) dh -= Math.PI * 2;
+        while (dh < -Math.PI) dh += Math.PI * 2;
+        h = a.h + dh * f;
+      }
+
+      // Ease the mesh toward the target: jitter turns into short glides.
+      c.mesh.position.x += (x - c.mesh.position.x) * k;
+      c.mesh.position.z += (z - c.mesh.position.z) * k;
+      let dh = h - c.mesh.rotation.y;
       while (dh > Math.PI) dh -= Math.PI * 2;
       while (dh < -Math.PI) dh += Math.PI * 2;
-      c.mesh.position.set(x, 0, z);
-      c.mesh.rotation.y = a.h + dh * f;
-      c.last = now;
+      c.mesh.rotation.y += dh * k;
     }
-    // drop cars whose stream went stale (> 10 s) — they vanished silently
+    // Drop cars whose stream went stale (> 10 s) — they vanished silently.
     for (const [id, c] of this.cars) {
       if (now - c.last > 10) this._removeCar(id);
     }

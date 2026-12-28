@@ -71,8 +71,10 @@ export const DEBRIS_KEEP_DIST = 240;        // bodies farther than this are cull
 
 // --- multiplayer ---
 export const MP_MAX_PLAYERS = 6;
-export const MP_SEND_HZ = 20;               // local car state broadcast rate
+export const MP_SEND_HZ = 30;               // local car state broadcast rate
 export const MP_INTERP_LAG = 0.15;          // remote-car interpolation buffer (s)
+export const MP_EXTRAP_MAX = 0.25;          // max dead-reckoning time while packets stall (s)
+export const MP_FILTER_RATE = 14;           // remote-car easing responsiveness (1/s)
 
 export const PLAYER_COLORS = [
   0xd23b2f, 0x2f6fb3, 0x3f9e4d, 0xd9b23c, 0x8a5fc9, 0xd97b2f,

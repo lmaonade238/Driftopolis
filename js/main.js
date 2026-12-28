@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {
   SUN_DIR, SKY_COLOR, FOG_NEAR, FOG_FAR, CAM_FAR,
   SUN_SQUARE_DIST, SUN_SQUARE_SIZE, SUN_SQUARE_COLOR, SUN_SQUARE_ELEV_DEG,
-  MP_MAX_PLAYERS,
+  MP_MAX_PLAYERS, PLAYER_COLORS,
 } from './config.js';
 import { World } from './world.js';
 import { PlayerCar } from './car.js';
@@ -85,6 +85,10 @@ const net = new Net(scene, car, {
       mpSetStatus(players);
       mpShowMsg('');          // success — clear any pending text
       mpModal.hidden = true;  // and get the player back to driving
+      const me = players.find((p) => p.id === net.id);
+      // The server assigns the pick when it is free, otherwise the first free
+      // color — adopt whatever it settled on (car + swatch selection).
+      if (me) mpSelectColor(me.color);
     }
   },
   onProp: (m) => debris.remoteBreak(m),
@@ -286,6 +290,31 @@ function mpSetStatus(arg) {
   mpLeaveBtn.hidden = false;
 }
 
+// Car color picker: the pick rides along with create/join; the server
+// validates it and falls back to the first free color when it is taken.
+const mpColorsEl = document.getElementById('mpColors');
+const COLOR_NAMES = ['red', 'blue', 'green', 'yellow', 'purple', 'orange'];
+let mpColor = PLAYER_COLORS[0];
+function mpSelectColor(hex) {
+  mpColor = hex;
+  for (const b of mpColorsEl.children) {
+    b.classList.toggle('sel', Number(b.dataset.color) === hex);
+  }
+  car.mesh.userData.bodyMat.color.setHex(hex); // live preview on the car
+}
+PLAYER_COLORS.forEach((hex, i) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'mpSwatch';
+  b.dataset.color = hex;
+  b.style.background = '#' + hex.toString(16).padStart(6, '0');
+  b.title = COLOR_NAMES[i] || 'color';
+  b.setAttribute('aria-label', 'Car color: ' + (COLOR_NAMES[i] || 'color'));
+  b.addEventListener('click', () => mpSelectColor(hex));
+  mpColorsEl.appendChild(b);
+});
+mpSelectColor(mpColor);
+
 document.getElementById('mpBtn').addEventListener('click', () => {
   mpModal.hidden = false;
   if (!net.ws) { net.connect(); mpShowMsg(''); }
@@ -296,14 +325,14 @@ document.getElementById('mpCreate').addEventListener('click', () => {
   const user = document.getElementById('mpUser').value.trim();
   const pass = document.getElementById('mpPass').value;
   mpShowMsg(net.connected ? '' : 'Connecting to server…');
-  net.create(name, pass, user);
+  net.create(name, pass, user, mpColor);
 });
 document.getElementById('mpJoin').addEventListener('click', () => {
   const name = document.getElementById('mpRoom').value.trim();
   const user = document.getElementById('mpUser').value.trim();
   const pass = document.getElementById('mpPass').value;
   mpShowMsg(net.connected ? '' : 'Connecting to server…');
-  net.join(name, pass, user);
+  net.join(name, pass, user, mpColor);
 });
 mpLeaveBtn.addEventListener('click', () => net.leave());
 

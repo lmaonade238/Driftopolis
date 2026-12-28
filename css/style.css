@@ -236,6 +236,32 @@ html, body {
 }
 .mpCard input:focus { outline: 1px solid #7fd1ff; }
 
+.mpColor {
+  display: block;
+  margin-bottom: 12px;
+  color: #7fd1ff;
+  font-weight: 600;
+}
+.mpSwatches {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.mpSwatch {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  transition: transform 0.1s ease;
+}
+.mpSwatch:hover { transform: scale(1.15); }
+.mpSwatch.sel {
+  border-color: #fff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.55);
+}
+
 .mpBtns {
   display: flex;
   gap: 8px;
