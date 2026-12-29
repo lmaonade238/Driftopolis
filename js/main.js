@@ -9,7 +9,7 @@ import { World } from './world.js';
 import { PlayerCar } from './car.js';
 import { Traffic } from './traffic.js';
 import { DebrisField } from './debris.js';
-import { Net } from './net.js';
+import { Net, fetchServerList } from './net.js';
 import { Speedometer } from './hud.js';
 import { toast } from './ui.js';
 import * as sound from './sound.js';
@@ -78,12 +78,17 @@ const debris = new DebrisField(scene, world,
   (evt) => net._send('prop', evt));
 const net = new Net(scene, car, {
   onStatus: (status) => mpSetStatus(status),
-  onError: (msg) => { mpShowMsg(msg); toast(msg); },
+  onError: (msg) => {
+    mpShowMsg(msg);
+    toast(msg);
+    if (!mpModal.hidden) mpRefreshList();  // entry went stale? refresh the lobby
+  },
   onRoster: (players, msg) => {
     if (msg) toast(msg);
     if (players) {
       mpSetStatus(players);
       mpShowMsg('');          // success — clear any pending text
+      mpStopPolling();        // lobby polling stops with the modal
       mpModal.hidden = true;  // and get the player back to driving
       const me = players.find((p) => p.id === net.id);
       // The server assigns the pick when it is free, otherwise the first free
@@ -261,11 +266,14 @@ function applyRenderScale(mult) {
 rdSlider.addEventListener('input', () => applyRenderScale(Number(rdSlider.value)));
 applyRenderScale(Number(rdSlider.value));
 
-// --- multiplayer UI: private-room modal, status chip --------------------
+// --- multiplayer UI: lobby modal, status chip -----------------------------
 const mpModal = document.getElementById('mpModal');
 const mpMsg = document.getElementById('mpMsg');
 const mpStatusEl = document.getElementById('mpStatus');
 const mpLeaveBtn = document.getElementById('mpLeave');
+const mpUserInput = document.getElementById('mpUser');
+const mpServersEl = document.getElementById('mpServers');
+const mpListCount = document.getElementById('mpListCount');
 
 function mpShowMsg(msg) {
   mpMsg.textContent = msg || '';
@@ -278,8 +286,8 @@ function mpSetStatus(arg) {
     mpLeaveBtn.hidden = true;
     return;
   }
-  if (typeof arg === 'string') {          // 'connected' — socket up, no room yet
-    mpStatusEl.textContent = 'Server online — open Multiplayer to join a room';
+  if (typeof arg === 'string') {          // 'connected' — socket up, no server yet
+    mpStatusEl.textContent = 'Server online — open Multiplayer to pick one';
     mpStatusEl.hidden = false;
     return;
   }
@@ -288,6 +296,93 @@ function mpSetStatus(arg) {
     `${net.room} · ${players.map((p) => p.name).join(', ')} (${players.length}/${MP_MAX_PLAYERS})`;
   mpStatusEl.hidden = false;
   mpLeaveBtn.hidden = false;
+}
+
+// --- lobby list: live servers, click-to-join ------------------------------
+let mpListCap = 0;          // server cap from the API, for the "x/10 live" label
+let mpListTimer = 0;        // poll interval while the modal is open
+let mpListTick = 0;
+
+function mpTimeLeft(expiresAt) {
+  const s = Math.max(0, Math.round((expiresAt - Date.now()) / 1000));
+  return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s left` : `${s}s left`;
+}
+
+async function mpRefreshList() {
+  let servers;
+  try {
+    const data = await fetchServerList();
+    servers = Array.isArray(data.servers) ? data.servers : [];
+    mpListCap = Number(data.cap) || mpListCap;
+  } catch {
+    mpListCount.textContent = 'list unavailable';
+    mpServersEl.innerHTML = '';
+    const empty = document.createElement('div');
+    empty.className = 'mpServerEmpty';
+    empty.textContent = 'Could not reach the server list. Start the multiplayer server (see README).';
+    mpServersEl.appendChild(empty);
+    return;
+  }
+  mpListCount.textContent = `${servers.length}/${mpListCap || '?'} live`;
+  mpServersEl.innerHTML = '';
+  if (servers.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'mpServerEmpty';
+    empty.textContent = 'No live servers — start one below!';
+    mpServersEl.appendChild(empty);
+    return;
+  }
+  for (const s of servers) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'mpServerRow';
+    const name = document.createElement('b');
+    name.textContent = s.name;
+    const meta = document.createElement('span');
+    meta.className = 'mpServerMeta';
+    meta.textContent = `${s.players}/${s.max}`;
+    const time = document.createElement('span');
+    time.className = 'mpServerTime';
+    time.dataset.expires = s.expiresAt;
+    time.textContent = mpTimeLeft(s.expiresAt);
+    row.append(name, meta, time);
+    row.addEventListener('click', () => {
+      const user = mpUsername();
+      if (!user) return;
+      mpShowMsg(net.connected ? '' : 'Connecting to server…');
+      net.join(s.name, user, mpColor);
+    });
+    mpServersEl.appendChild(row);
+  }
+}
+
+// Countdown labels tick every second; the list itself re-fetches every 5 s
+// while the modal is open (cheap: a few rows of JSON).
+function mpStartPolling() {
+  mpStopPolling();
+  mpListTick = 0;
+  mpRefreshList();
+  mpListTimer = setInterval(() => {
+    for (const el of mpServersEl.querySelectorAll('.mpServerTime')) {
+      el.textContent = mpTimeLeft(Number(el.dataset.expires));
+    }
+    if (++mpListTick % 5 === 0) mpRefreshList();
+  }, 1000);
+}
+function mpStopPolling() {
+  if (mpListTimer) { clearInterval(mpListTimer); mpListTimer = 0; }
+}
+
+// The username rides along with every create/join: validated client-side for
+// instant feedback, again server-side for the wire.
+function mpUsername() {
+  const user = mpUserInput.value.trim();
+  if (!user) {
+    mpShowMsg('Pick a username first (any name, 1–24 characters).');
+    mpUserInput.focus();
+    return null;
+  }
+  return user;
 }
 
 // Car color picker: the pick rides along with create/join; the server
@@ -318,23 +413,20 @@ mpSelectColor(mpColor);
 document.getElementById('mpBtn').addEventListener('click', () => {
   mpModal.hidden = false;
   if (!net.ws) { net.connect(); mpShowMsg(''); }
+  mpStartPolling();
 });
-document.getElementById('mpClose').addEventListener('click', () => { mpModal.hidden = true; });
+document.getElementById('mpClose').addEventListener('click', () => {
+  mpStopPolling();
+  mpModal.hidden = true;
+});
+document.getElementById('mpRefresh').addEventListener('click', () => mpRefreshList());
 document.getElementById('mpCreate').addEventListener('click', () => {
-  const name = document.getElementById('mpRoom').value.trim();
-  const user = document.getElementById('mpUser').value.trim();
-  const pass = document.getElementById('mpPass').value;
+  const user = mpUsername();
+  if (!user) return;
   mpShowMsg(net.connected ? '' : 'Connecting to server…');
-  net.create(name, pass, user, mpColor);
+  net.create(user, mpColor);
 });
-document.getElementById('mpJoin').addEventListener('click', () => {
-  const name = document.getElementById('mpRoom').value.trim();
-  const user = document.getElementById('mpUser').value.trim();
-  const pass = document.getElementById('mpPass').value;
-  mpShowMsg(net.connected ? '' : 'Connecting to server…');
-  net.join(name, pass, user, mpColor);
-});
-mpLeaveBtn.addEventListener('click', () => net.leave());
+mpLeaveBtn.addEventListener('click', () => { net.leave(); mpRefreshList(); });
 
 // Warm the chunks the player starts in before the first frame.
 world.update(car.pos.x, car.pos.z);

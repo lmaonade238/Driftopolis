@@ -1,17 +1,19 @@
 // Driftropolis multiplayer server.
 // Serves the static game AND hosts the WebSocket endpoint on the same port,
 // so a single process behind one tunnel route covers everything. In the
-// portfolio deployment nginx serves the static files itself and forwards only
-// /driftopolis/ws here — the static handler below is a fallback for running
-// this file standalone (local dev).
+// portfolio deployment nginx serves the static files itself and forwards
+// /driftopolis/ws and /driftopolis/api/ here — the static handler below is a
+// fallback for running this file standalone (local dev).
 //
-// Rooms are private: there is no way to list or enumerate them. A client can
-// only join a room by knowing its exact name and its 8-character password.
-// Car states are validated/clamped server-side and relayed to room members.
+// Servers are public and listed: GET /api/servers returns every live server
+// (name, player count, time left) and clients click one to join. New servers
+// get a randomly generated two-word name; each server expires ROOM_TTL_MS
+// after creation, and one left empty for EMPTY_GRACE_MS is deleted sooner,
+// so the roster keeps turning over. Car states are
+// validated/clamped server-side and relayed to room members.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 
@@ -38,6 +40,25 @@ const server = http.createServer((req, res) => {
   let urlPath;
   try { urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname); }
   catch { res.writeHead(400); res.end(); return; }
+  // Lobby directory: every live server with its player count and expiry.
+  if (urlPath === '/api/servers') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { Allow: 'GET, HEAD' }); res.end(); return;
+    }
+    const now = Date.now();
+    const list = [...rooms.values()]
+      .filter((r) => now < r.expiresAt)
+      .sort((a, b) => a.expiresAt - b.expiresAt)
+      .map((r) => ({ name: r.name, players: r.players.size, max: MAX_PLAYERS, expiresAt: r.expiresAt }));
+    const body = JSON.stringify({ servers: list, count: list.length, cap: MAX_ROOMS, ttlMs: ROOM_TTL_MS, now });
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Length': Buffer.byteLength(body),
+    });
+    res.end(req.method === 'HEAD' ? undefined : body);
+    return;
+  }
   if (urlPath === '/') urlPath = '/index.html';
   // Resolve strictly inside ROOT, then verify the result really is inside it.
   const file = path.resolve(ROOT, '.' + urlPath);
@@ -60,24 +81,84 @@ const server = http.createServer((req, res) => {
 
 // ---------------------------------------------------------------- rooms
 const MAX_PLAYERS = 6;
-const MAX_ROOMS = 50;          // hard cap on live rooms (backstop; empty ones are swept)
-const ROOM_RE = /^[A-Za-z0-9_-]{3,20}$/;
-const USER_RE = /^[A-Za-z0-9_-]{3,16}$/;
-// Exactly 8 chars: at least one lowercase, one uppercase, one digit, one symbol.
-const PASS_RE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8}$/;
+const MAX_ROOMS = 10;            // hard cap on live servers (the lobby lists all of them)
+// Every server expires this long after creation so the 10 slots keep turning
+// over. Overridable via env for tests; production default is 15 minutes.
+const ROOM_TTL_MS = Number(process.env.DRIFT_ROOM_TTL_MS) > 0
+  ? Number(process.env.DRIFT_ROOM_TTL_MS)
+  : 15 * 60_000;
+// A server left with no players for this long is deleted and its slot freed,
+// so abandoned servers do not squat on the lobby. Overridable via env for tests.
+const EMPTY_GRACE_MS = Number(process.env.DRIFT_EMPTY_GRACE_MS) > 0
+  ? Number(process.env.DRIFT_EMPTY_GRACE_MS)
+  : 30_000;
+const ROOM_RE = /^[A-Za-z0-9_-]{3,20}$/; // join-by-name still validates the key shape
+const USER_MAX = 24;             // usernames are free-form up to this many chars
 const PLAYER_COLORS = [0xd23b2f, 0x2f6fb3, 0x3f9e4d, 0xd9b23c, 0x8a5fc9, 0xd97b2f];
-const ROOM_GRACE_MS = 60_000;  // keep an empty room this long for quick reconnects
 const JOIN_FAIL_LIMIT = 5;     // failed create/join attempts before the socket dies
 
-const rooms = new Map(); // lowerName -> { name, passwordHash, players: Map<id, {ws, name, color}>, lastEmpty }
+// Curated, profanity-free word lists for generated server names ("InformalCoconut").
+const NAME_ADJ = [
+  'Informal', 'Velvet', 'Turbo', 'Midnight', 'Copper', 'Silent', 'Brave',
+  'Golden', 'Neon', 'Quiet', 'Rapid', 'Solar', 'Wild', 'Amber', 'Cosmic',
+  'Crimson', 'Dusty', 'Electric', 'Frozen', 'Gentle', 'Hidden', 'Iron',
+  'Jolly', 'Lunar', 'Mellow', 'Noble', 'Phantom', 'Rusty', 'Sandy', 'Shiny',
+  'Silver', 'Sleepy', 'Sunny', 'Thunder', 'Vivid', 'Wander', 'Zesty', 'Marble',
+  'Misty', 'Opal', 'Prism', 'Quartz', 'Ruby', 'Scarlet', 'Tidal', 'Urban',
+];
+const NAME_NOUN = [
+  'Coconut', 'Comet', 'Canyon', 'Falcon', 'Harbor', 'Lantern', 'Meadow',
+  'Nectar', 'Orbit', 'Pebble', 'Quarry', 'Rift', 'Summit', 'Thicket',
+  'Voyage', 'Willow', 'Zephyr', 'Badger', 'Beacon', 'Cactus', 'Cinder',
+  'Compass', 'Dapple', 'Ember', 'Fern', 'Gale', 'Grotto', 'Hollow',
+  'Ivory', 'Juniper', 'Kestrel', 'Lagoon', 'Maple', 'Mirage', 'Nomad',
+  'Oasis', 'Pinnacle', 'Quiver', 'Ravine', 'Saddle', 'Timber', 'Vortex',
+  'Walnut', 'Yarrow', 'Breeze', 'Cobble', 'Delta', 'Frost', 'Garnet',
+];
+
+const rooms = new Map(); // lowerName -> { name, createdAt, expiresAt, players: Map<id, {ws, name, color}> }
 let nextId = 1;
 
-// Passwords are never stored or compared in plaintext: sha256 the incoming
-// password and compare digests in constant time.
-const hashPassword = (pw) => crypto.createHash('sha256').update(String(pw), 'utf8').digest();
-function passwordMatches(hash, pw) {
-  const digest = hashPassword(pw);
-  return digest.length === hash.length && crypto.timingSafeEqual(digest, hash);
+// Remove a server from the registry, cancelling any pending empty-cleanup timer.
+function removeRoom(key) {
+  const room = rooms.get(key);
+  if (!room) return null;
+  if (room.emptyTimer) clearTimeout(room.emptyTimer);
+  rooms.delete(key);
+  return room;
+}
+
+// When the last player leaves, the server survives a short grace window so the
+// player can rejoin (auto-reconnect or a lobby click), then it is deleted and
+// its slot freed. Rejoining cancels the timer (see joinRoom).
+function scheduleEmptyCleanup(key, room) {
+  if (room.emptyTimer) return;
+  room.emptyTimer = setTimeout(() => {
+    room.emptyTimer = null;
+    // Only delete if it is still this room and still empty (names can be
+    // recycled after a server is gone, so the identity check matters).
+    if (rooms.get(key) === room && room.players.size === 0) rooms.delete(key);
+  }, EMPTY_GRACE_MS);
+}
+
+// Random unique server name: two capitalized words, retrying while a server
+// with that name already exists (bounded; null => everything is busy).
+function makeServerName() {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const name = NAME_ADJ[(Math.random() * NAME_ADJ.length) | 0]
+      + NAME_NOUN[(Math.random() * NAME_NOUN.length) | 0];
+    if (!rooms.has(name.toLowerCase())) return name;
+  }
+  return null;
+}
+
+// Usernames are free-form (any name the player types): trimmed, 1-24 chars,
+// no control characters. Returns null when invalid.
+function cleanUsername(u) {
+  if (typeof u !== 'string') return null;
+  const name = u.trim().slice(0, USER_MAX);
+  if (!name || /[\u0000-\u001f\u007f]/.test(name)) return null;
+  return name;
 }
 
 const send = (ws, obj) => {
@@ -100,22 +181,18 @@ function pickColor(room, wanted) {
   return free !== undefined ? free : PLAYER_COLORS[room.players.size % PLAYER_COLORS.length];
 }
 
-// Returns true on success. Failures are ambiguous on purpose: no room
-// enumeration is possible.
-function joinRoom(ws, name, password, username, color) {
+// Join a listed server by its (generated) name — no password, the lobby list
+// is the directory. Returns true on success.
+function joinRoom(ws, name, username, color) {
   const key = name.toLowerCase();
   const room = rooms.get(key);
-  if (!room || !passwordMatches(room.passwordHash, password)) {
-    fail(ws, 'Room not found, wrong password, or full.');
-    return false;
-  }
-  if (room.players.size >= MAX_PLAYERS) {
-    fail(ws, 'Room not found, wrong password, or full.');
+  if (!room || room.players.size >= MAX_PLAYERS) {
+    fail(ws, 'That server is gone or full — refresh the list.');
     return false;
   }
   for (const p of room.players.values()) {
     if (p.name.toLowerCase() === username.toLowerCase()) {
-      fail(ws, 'That username is taken in this room.');
+      fail(ws, 'That username is taken on this server.');
       return false;
     }
   }
@@ -125,26 +202,26 @@ function joinRoom(ws, name, password, username, color) {
   ws.roomKey = key;
   ws.playerId = id;
   room.players.set(id, { ws, id, name: username, color });
-  room.lastEmpty = 0;
+  // Somebody is here — cancel any pending empty-cleanup deletion.
+  if (room.emptyTimer) { clearTimeout(room.emptyTimer); room.emptyTimer = null; }
 
-  send(ws, { t: 'joined', id, room: room.name, players: rosterOf(room), maxPlayers: MAX_PLAYERS });
+  send(ws, { t: 'joined', id, room: room.name, players: rosterOf(room), maxPlayers: MAX_PLAYERS, expiresAt: room.expiresAt });
   broadcast(key, { t: 'playerJoined', id, name: username, color, players: rosterOf(room) }, id);
   return true;
 }
 
-function createRoom(ws, name, password, username, color) {
+// Create a new server with a random unique name; it self-destructs
+// ROOM_TTL_MS after creation. Hard-capped at MAX_ROOMS live servers.
+function createRoom(ws, username, color) {
+  const name = makeServerName();
+  if (!name) return false;
   const key = name.toLowerCase();
-  if (rooms.size >= MAX_ROOMS) {
-    fail(ws, 'The server is full — try again later.');
-    return false;
-  }
-  if (rooms.has(key)) {
-    fail(ws, 'That room name is already taken.');
-    return false;
-  }
-  const room = { name, passwordHash: hashPassword(password), players: new Map(), lastEmpty: 0 };
+  const now = Date.now();
+  const room = { name, createdAt: now, expiresAt: now + ROOM_TTL_MS, players: new Map() };
   rooms.set(key, room);
-  return joinRoom(ws, name, password, username, color);
+  const ok = joinRoom(ws, name, username, color);
+  if (!ok) removeRoom(key); // keep the map clean on any join failure
+  return ok;
 }
 
 function leaveRoom(ws) {
@@ -156,8 +233,13 @@ function leaveRoom(ws) {
   ws.playerId = null;
   if (!room) return;
   room.players.delete(id);
-  if (room.players.size === 0) room.lastEmpty = Date.now();
-  else broadcast(key, { t: 'playerLeft', id, players: rosterOf(room) });
+  if (room.players.size === 0) {
+    // Nobody left: keep the server listed for a short grace window (the player
+    // may rejoin), then delete it so abandoned servers free up lobby slots.
+    scheduleEmptyCleanup(key, room);
+  } else {
+    broadcast(key, { t: 'playerLeft', id, players: rosterOf(room) });
+  }
 }
 
 function broadcast(roomKey, obj, exceptId) {
@@ -184,21 +266,26 @@ function handle(ws, msg) {
   switch (msg.t) {
     case 'create': {
       if (ws.roomKey) return;
-      if (typeof msg.name !== 'string' || !ROOM_RE.test(msg.name)) return fail(ws, 'Room name must be 3-20 letters, numbers, _ or -.');
-      if (typeof msg.password !== 'string' || !PASS_RE.test(msg.password))
-        return fail(ws, 'Password must be exactly 8 chars with an uppercase, a lowercase, a number and a symbol.');
-      if (typeof msg.username !== 'string' || !USER_RE.test(msg.username)) return fail(ws, 'Username must be 3-16 letters, numbers, _ or -.');
-      if (createRoom(ws, msg.name, msg.password, msg.username, msg.color)) ws.joinFails = 0;
-      else noteJoinFail(ws);
+      const username = cleanUsername(msg.username);
+      if (!username) return fail(ws, 'Pick a username first (1-24 characters).');
+      if (rooms.size >= MAX_ROOMS) {
+        // Hard cap: tell the player when the next slot frees up.
+        const soonest = Math.min(...[...rooms.values()].map((r) => r.expiresAt));
+        const mins = Math.max(1, Math.ceil((soonest - Date.now()) / 60_000));
+        return fail(ws, `All ${MAX_ROOMS} servers are live — the soonest expires in ~${mins} min. Try again then.`);
+      }
+      if (createRoom(ws, username, msg.color)) ws.joinFails = 0;
+      else fail(ws, 'All server names are taken — try again in a moment.');
       return;
     }
     case 'join': {
       if (ws.roomKey) return;
-      if (typeof msg.name !== 'string' || !ROOM_RE.test(msg.name)) return fail(ws, 'Room name must be 3-20 letters, numbers, _ or -.');
-      if (typeof msg.password !== 'string' || !PASS_RE.test(msg.password))
-        return fail(ws, 'Password must be exactly 8 chars with an uppercase, a lowercase, a number and a symbol.');
-      if (typeof msg.username !== 'string' || !USER_RE.test(msg.username)) return fail(ws, 'Username must be 3-16 letters, numbers, _ or -.');
-      if (joinRoom(ws, msg.name, msg.password, msg.username, msg.color)) ws.joinFails = 0;
+      if (typeof msg.name !== 'string' || !ROOM_RE.test(msg.name)) {
+        return fail(ws, 'That server is gone — refresh the list.');
+      }
+      const username = cleanUsername(msg.username);
+      if (!username) return fail(ws, 'Pick a username first (1-24 characters).');
+      if (joinRoom(ws, msg.name, username, msg.color)) ws.joinFails = 0;
       else noteJoinFail(ws);
       return;
     }
@@ -340,15 +427,25 @@ setInterval(() => {
   }
 }, 25_000);
 
-// Sweep rooms that have been empty for longer than the grace window.
+// Expire servers ROOM_TTL_MS after creation so the 10 slots keep turning
+// over. Players on an expired server get one last message, then are dropped.
+// The sweep runs every 15 s in production; with a short (test) TTL it runs
+// proportionally more often so expiry is prompt.
+const SWEEP_MS = Math.min(15_000, Math.max(250, Math.round(ROOM_TTL_MS / 10)));
 setInterval(() => {
   const now = Date.now();
   for (const [key, room] of rooms) {
-    if (room.players.size === 0 && room.lastEmpty && now - room.lastEmpty > ROOM_GRACE_MS) {
-      rooms.delete(key);
+    if (now < room.expiresAt) continue;
+    removeRoom(key);
+    const ttlText = ROOM_TTL_MS >= 60_000
+      ? `${ROOM_TTL_MS / 60_000} minutes`
+      : `${Math.round(ROOM_TTL_MS / 1000)} seconds`;
+    for (const p of room.players.values()) {
+      send(p.ws, { t: 'expired', reason: `Server expired after ${ttlText} — thanks for driving!` });
+      p.ws.close(1000, 'expired');
     }
   }
-}, 30_000);
+}, SWEEP_MS);
 
 server.listen(PORT, () => {
   console.log(`Driftropolis server: http://localhost:${PORT} (websocket at /ws)`);

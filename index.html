@@ -48,32 +48,30 @@
 
   <div id="mpModal" hidden>
     <div class="mpCard">
-      <h2>Private rooms</h2>
+      <h2>Live servers</h2>
       <p class="mpHint">
-        Rooms are never listed. Share a room name and password with your
-        crew — up to 6 players. Password: exactly 8 characters with an
-        uppercase, a lowercase, a number and a symbol.
+        Click a server to jump in — up to 6 players each. Servers expire 15
+        minutes after creation and up to 10 stay live at once, so the roster
+        keeps turning over.
       </p>
-      <label>Room name
-        <input id="mpRoom" maxlength="20" placeholder="3–20 letters, numbers, _ or -" autocomplete="off">
-      </label>
+      <div class="mpListHead">
+        <span id="mpListCount">Loading…</span>
+        <button id="mpRefresh" class="mpMini">Refresh</button>
+      </div>
+      <div id="mpServers" class="mpServerList"></div>
       <label>Username
-        <input id="mpUser" maxlength="16" placeholder="3–16 letters, numbers, _ or -" autocomplete="off">
-      </label>
-      <label>Password
-        <input id="mpPass" type="password" maxlength="8" placeholder="e.g. Dr1ft!xy" autocomplete="off">
+        <input id="mpUser" maxlength="24" placeholder="Any name you like" autocomplete="off">
       </label>
       <div class="mpColor">
         Car color
         <div id="mpColors" class="mpSwatches"></div>
       </div>
       <div class="mpBtns">
-        <button id="mpCreate">Create room</button>
-        <button id="mpJoin">Join by name</button>
+        <button id="mpCreate">Start new server</button>
       </div>
       <div id="mpMsg"></div>
       <div class="mpBtns">
-        <button id="mpLeave" hidden>Leave room</button>
+        <button id="mpLeave" hidden>Leave server</button>
         <button id="mpClose">Close</button>
       </div>
     </div>

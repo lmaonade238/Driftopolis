@@ -1,9 +1,10 @@
 // Multiplayer client: connects to the WebSocket endpoint next to the page
 // (/ws when served by server/server.js locally, /driftopolis/ws behind the
-// nginx proxy in production), joins a private room by name + password,
+// nginx proxy in production), joins a public server from the lobby list,
 // broadcasts the local car ~30 Hz and renders remote players (interpolated,
 // dead-reckoned and eased, with username nameplates above their cars).
-// Auto-reconnects and silently re-joins after a dropped socket.
+// Auto-reconnects and silently re-joins a joined server after a dropped
+// socket; servers themselves expire 15 minutes after creation.
 import * as THREE from 'three';
 import { buildCarMesh } from './car.js';
 import { MP_SEND_HZ, MP_INTERP_LAG, MP_EXTRAP_MAX, MP_FILTER_RATE } from './config.js';
@@ -65,7 +66,10 @@ export class Net {
     this.ws = ws;
     ws.onopen = () => {
       this.connected = true;
-      if (this._pending) {                 // user clicked create/join while connecting
+      if (this._pending === 'create') {    // create clicked while connecting:
+        this._pending = null;              // creds carry username/color only
+        this._send('create', this.creds);
+      } else if (this._pending) {          // join clicked while connecting
         const t = this._pending;
         this._pending = null;
         this._send(t, this.creds);
@@ -120,13 +124,15 @@ export class Net {
 
   // color: the hex picked in the modal. Untrusted — the server validates it
   // and falls back to the first free color when the pick is taken.
-  create(room, password, username, color) {
-    this.creds = { name: room, password, username, color };
+  // Create sends no server name: the server generates a random unique one and
+  // reports it back in 'joined'.
+  create(username, color) {
+    this.creds = { username, color };
     this._request('create');
   }
 
-  join(room, password, username, color) {
-    this.creds = { name: room, password, username, color };
+  join(name, username, color) {
+    this.creds = { name, username, color };
     this._request('join');
   }
 
@@ -158,6 +164,9 @@ export class Net {
       case 'joined':
         this.id = m.id;
         this.room = m.room;
+        // Pin the (server-generated) name into the creds so a dropped socket
+        // re-joins THIS server instead of spawning a fresh one.
+        if (this.creds) this.creds.name = m.room;
         // Members who were already in the room when we joined never sent us a
         // playerJoined event — spawn their cars straight from the roster.
         for (const p of m.players || []) {
@@ -168,6 +177,15 @@ export class Net {
       case 'error':
         this.hooks.onError(m.error);
         break;
+      case 'expired': {
+        // The server hit its 15-minute TTL. Forget the creds so the automatic
+        // reconnect does not try to re-join a dead server; the lobby list
+        // refresh will offer the survivors.
+        this.creds = null;
+        this._pending = null;
+        this.hooks.onError(m.reason || 'This server expired — pick another from the list.');
+        break;
+      }
       case 'playerJoined':
         this._addCar(m.id, m.name, m.color);
         this.hooks.onRoster?.(m.players || null, `${m.name} joined`);
@@ -307,4 +325,14 @@ export class Net {
       if (now - c.last > 10) this._removeCar(id);
     }
   }
+}
+
+// Fetch the lobby directory: { servers: [{name, players, max, expiresAt}],
+// count, cap, ttlMs }. Same path derivation as the socket — the API sits next
+// to /ws, i.e. /driftopolis/api/servers behind nginx, /api/servers standalone.
+export async function fetchServerList() {
+  const dir = location.pathname.replace(/[^/]*$/, '');
+  const res = await fetch(`${location.origin}${dir}api/servers`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
 }
