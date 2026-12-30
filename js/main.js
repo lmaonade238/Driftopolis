@@ -4,16 +4,16 @@ import {
   SUN_DIR, SKY_COLOR, FOG_NEAR, FOG_FAR, CAM_FAR,
   SUN_SQUARE_DIST, SUN_SQUARE_SIZE, SUN_SQUARE_COLOR, SUN_SQUARE_ELEV_DEG,
   MP_MAX_PLAYERS, PLAYER_COLORS,
-} from './config.js?v=4';
-import { World } from './world.js?v=4';
-import { PlayerCar } from './car.js?v=4';
-import { Traffic } from './traffic.js?v=4';
-import { DebrisField } from './debris.js?v=4';
-import { Net, fetchServerList } from './net.js?v=4';
-import { Speedometer, SpeedBar } from './hud.js?v=4';
-import { toast } from './ui.js?v=4';
-import * as sound from './sound.js?v=4';
-import { initTouch, inputState } from './touch.js?v=4';
+} from './config.js?v=5';
+import { World } from './world.js?v=5';
+import { PlayerCar } from './car.js?v=5';
+import { Traffic } from './traffic.js?v=5';
+import { DebrisField } from './debris.js?v=5';
+import { Net, fetchServerList } from './net.js?v=5';
+import { Speedometer, SpeedBar } from './hud.js?v=5';
+import { toast } from './ui.js?v=5';
+import * as sound from './sound.js?v=5';
+import { initTouch, inputState } from './touch.js?v=5';
 
 const isCoarse = window.matchMedia('(pointer: coarse)').matches;
 
