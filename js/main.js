@@ -145,30 +145,6 @@ function endFreeLook(e) {
 canvas.addEventListener('pointerup', endFreeLook);
 canvas.addEventListener('pointercancel', endFreeLook);
 
-// Touch controls (coarse-pointer devices): the joystick and GLIDE button feed
-// the same input shape as the keyboard, the camera strip reuses free-look, and
-// the settings sheet covers horn / mute / render distance. Desktop never builds
-// the UI — initTouch no-ops until a real touch arrives on hybrid devices.
-initTouch({
-  look: {
-    begin(px, py) { fl.active = true; fl.releaseAt = -1; fl.px = px; fl.py = py; },
-    move(dx, dy) {
-      fl.yaw += dx * 0.006;
-      fl.pitch = Math.max(0.06 - BASE_EL, Math.min(0.9, fl.pitch + dy * 0.005));
-    },
-    end() { fl.active = false; fl.releaseAt = performance.now() / 1000 + 2; },
-  },
-  horn() { sound.horn(0.3, 0.35); },
-  isMuted: () => sound.isMuted(),
-  toggleMute() {
-    sound.setMuted(!sound.isMuted());
-    toast(sound.isMuted() ? 'Sound: off' : 'Sound: on');
-  },
-  getRenderScale: () => Number(rdSlider.value),
-  setRenderScale(v) { rdSlider.value = String(v); applyRenderScale(Number(v)); },
-  openMultiplayer() { document.getElementById('mpBtn').click(); },
-});
-
 // --- input ----------------------------------------------------------------
 const keys = Object.create(null);
 const BLOCKED = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
@@ -297,6 +273,33 @@ function applyRenderScale(mult) {
 rdSlider.addEventListener('input', () => applyRenderScale(Number(rdSlider.value)));
 if (isCoarse) rdSlider.value = '2';   // phones/tablets: lighter draw distance
 applyRenderScale(Number(rdSlider.value));
+
+// --- Touch controls (coarse-pointer devices): the joystick and GLIDE button feed
+// the same input shape as the keyboard, the camera strip reuses free-look, and
+// the settings sheet covers horn / mute / render distance. Desktop never builds
+// the UI — initTouch no-ops until a real touch arrives on hybrid devices.
+// NOTE: must run after rdSlider exists — on coarse pointers build() is immediate
+// and its render-control row reads rdSlider; a TDZ throw here kills the module
+// (black canvas on phones).
+initTouch({
+  look: {
+    begin(px, py) { fl.active = true; fl.releaseAt = -1; fl.px = px; fl.py = py; },
+    move(dx, dy) {
+      fl.yaw += dx * 0.006;
+      fl.pitch = Math.max(0.06 - BASE_EL, Math.min(0.9, fl.pitch + dy * 0.005));
+    },
+    end() { fl.active = false; fl.releaseAt = performance.now() / 1000 + 2; },
+  },
+  horn() { sound.horn(0.3, 0.35); },
+  isMuted: () => sound.isMuted(),
+  toggleMute() {
+    sound.setMuted(!sound.isMuted());
+    toast(sound.isMuted() ? 'Sound: off' : 'Sound: on');
+  },
+  getRenderScale: () => Number(rdSlider.value),
+  setRenderScale(v) { rdSlider.value = String(v); applyRenderScale(Number(v)); },
+  openMultiplayer() { document.getElementById('mpBtn').click(); },
+});
 
 // --- multiplayer UI: lobby modal, status chip -----------------------------
 const mpModal = document.getElementById('mpModal');
