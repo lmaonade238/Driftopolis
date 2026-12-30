@@ -86,7 +86,7 @@ function build() {
   // Buttons (bottom-right).
   const btns = el('div', 'tz-buttons', root);
   const glide = el('button', 'tz-btn tz-glide', btns);
-  glide.textContent = 'GLIDE';
+  glide.textContent = 'DRIFT';
   bindGlide(glide);
   const hornBtn = el('button', 'tz-btn tz-horn', btns);
   hornBtn.textContent = '📢';
@@ -107,7 +107,7 @@ function build() {
   const sheet = el('div', 'tz-sheet', root);
   sheet.hidden = true;
   gear.addEventListener('pointerdown', (e) => { e.preventDefault(); sheet.hidden = !sheet.hidden; });
-  sheet.appendChild(settingRow('Glide mode', glideModeControl()));
+  sheet.appendChild(settingRow('Drift mode', glideModeControl()));
   sheet.appendChild(settingRow('Mirror controls', mirrorControl()));
   sheet.appendChild(settingRow('UI opacity', opacityControl()));
   if (hooks.setRenderScale) sheet.appendChild(settingRow('Render', renderControl()));
@@ -188,7 +188,7 @@ function bindGlide(btn) {
       return;
     }
     set(true);
-    btn.setPointerCapture(e.pointerId);
+    try { btn.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
     const up = () => set(false);
     btn.addEventListener('pointerup', up, { once: true });
     btn.addEventListener('pointercancel', up, { once: true });

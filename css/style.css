@@ -372,6 +372,9 @@ body.touch-ui #speedo { display: none; }
   pointer-events: none;
   opacity: var(--tz-opacity, 1);
 }
+/* #touch stays pointer-events:none so canvas free-look drags pass through;
+   every interactive cluster re-enables hits explicitly. */
+.tz-buttons, .tz-top, .tz-sheet { pointer-events: auto; }
 .tz-zone { position: absolute; pointer-events: none; }
 .tz-cam { top: 0; left: 0; right: 0; height: 40%; pointer-events: auto; }
 .tz-stick {
@@ -405,9 +408,9 @@ body.touch-ui.mirror .tz-stick { left: auto; right: 0; }
 .tz-buttons {
   position: absolute;
   right: calc(18px + env(safe-area-inset-right));
-  bottom: calc(18px + env(safe-area-inset-bottom));
+  top: calc(14px + env(safe-area-inset-top));
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   gap: 14px;
 }
