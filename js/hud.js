@@ -94,11 +94,38 @@ export class Speedometer {
     ctx.font = '14px "Segoe UI", sans-serif';
     ctx.fillText(isKmh ? 'km/h' : 'mph', cx, cy + 68);
 
-    // gear indicator (in the dial's bottom gap)
-    if (gear !== null) {
-      ctx.fillStyle = '#ffd27f';
-      ctx.font = 'bold 16px "Segoe UI", sans-serif';
-      ctx.fillText(gear === 'R' ? 'R' : 'GEAR ' + gear, cx, cy + 92);
-    }
+// Horizontal speed bar for touch devices (main.js swaps this in on coarse
+// pointers): fill width tracks speed, gear on the right, tap or U toggles
+// km/h <-> mph.
+export class SpeedBar {
+  constructor(parent) {
+    this.el = document.createElement('div');
+    this.el.id = 'speedbar';
+    const fill = document.createElement('div');
+    fill.className = 'sbFill';
+    const text = document.createElement('div');
+    text.className = 'sbText';
+    this.el.append(fill, text);
+    parent.appendChild(this.el);
+    this.fill = fill;
+    this.text = text;
+    this.units = 'kmh';
+    this.max = { kmh: 300, mph: 180 };
+    this.el.addEventListener('click', () => this.toggle());
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyU') this.toggle();
+    });
+  }
+
+  toggle() {
+    this.units = this.units === 'kmh' ? 'mph' : 'kmh';
+    toast(this.units === 'kmh' ? 'Speed unit: km/h' : 'Speed unit: mph');
+  }
+
+  draw(speedMs, gear = null) {
+    const v = this.units === 'kmh' ? speedMs * 3.6 : speedMs * 2.236936;
+    const frac = Math.min(1, Math.max(0, v / this.max[this.units]));
+    this.fill.style.width = `${(frac * 100).toFixed(1)}%`;
+    this.text.textContent = `${Math.round(v)} ${this.units}` + (gear !== null ? ` · ${gear}` : '');
   }
 }

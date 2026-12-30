@@ -10,9 +10,12 @@ import { PlayerCar } from './car.js';
 import { Traffic } from './traffic.js';
 import { DebrisField } from './debris.js';
 import { Net, fetchServerList } from './net.js';
-import { Speedometer } from './hud.js';
+import { Speedometer, SpeedBar } from './hud.js';
 import { toast } from './ui.js';
 import * as sound from './sound.js';
+import { initTouch, inputState } from './touch.js';
+
+const isCoarse = window.matchMedia('(pointer: coarse)').matches;
 
 // --- renderer -------------------------------------------------------------
 const canvas = document.getElementById('game');
@@ -69,7 +72,9 @@ scene.add(sunSquare);
 const world = new World(scene);
 const car = new PlayerCar(scene);
 const traffic = new Traffic(scene);
-const speedo = new Speedometer(document.getElementById('speedoCanvas'));
+const speedo = isCoarse
+  ? new SpeedBar(document.getElementById('hud'))
+  : new Speedometer(document.getElementById('speedoCanvas'));
 
 // Breakable props (trees, traffic lights) + multiplayer. Both are optional:
 // debris runs solo, net degrades to singleplayer when the socket is absent.
@@ -140,6 +145,30 @@ function endFreeLook(e) {
 canvas.addEventListener('pointerup', endFreeLook);
 canvas.addEventListener('pointercancel', endFreeLook);
 
+// Touch controls (coarse-pointer devices): the joystick and GLIDE button feed
+// the same input shape as the keyboard, the camera strip reuses free-look, and
+// the settings sheet covers horn / mute / render distance. Desktop never builds
+// the UI — initTouch no-ops until a real touch arrives on hybrid devices.
+initTouch({
+  look: {
+    begin(px, py) { fl.active = true; fl.releaseAt = -1; fl.px = px; fl.py = py; },
+    move(dx, dy) {
+      fl.yaw += dx * 0.006;
+      fl.pitch = Math.max(0.06 - BASE_EL, Math.min(0.9, fl.pitch + dy * 0.005));
+    },
+    end() { fl.active = false; fl.releaseAt = performance.now() / 1000 + 2; },
+  },
+  horn() { sound.horn(0.3, 0.35); },
+  isMuted: () => sound.isMuted(),
+  toggleMute() {
+    sound.setMuted(!sound.isMuted());
+    toast(sound.isMuted() ? 'Sound: off' : 'Sound: on');
+  },
+  getRenderScale: () => Number(rdSlider.value),
+  setRenderScale(v) { rdSlider.value = String(v); applyRenderScale(Number(v)); },
+  openMultiplayer() { document.getElementById('mpBtn').click(); },
+});
+
 // --- input ----------------------------------------------------------------
 const keys = Object.create(null);
 const BLOCKED = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
@@ -158,13 +187,15 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('pointerdown', () => { sound.initAudio(); sound.resume(); });
 
+// Virtual joystick + GLIDE feed the same input shape the keyboard produces.
 function readInput() {
+  const t = inputState();
   return {
-    up: !!(keys.KeyW || keys.ArrowUp),
-    down: !!(keys.KeyS || keys.ArrowDown),
-    left: !!(keys.KeyA || keys.ArrowLeft),
-    right: !!(keys.KeyD || keys.ArrowRight),
-    hb: !!keys.Space,
+    up: !!(keys.KeyW || keys.ArrowUp) || t.steerY < -0.3,
+    down: !!(keys.KeyS || keys.ArrowDown) || t.steerY > 0.35,
+    left: !!(keys.KeyA || keys.ArrowLeft) || t.steerX < -0.3,
+    right: !!(keys.KeyD || keys.ArrowRight) || t.steerX > 0.3,
+    hb: !!keys.Space || t.glide,
   };
 }
 
@@ -264,6 +295,7 @@ function applyRenderScale(mult) {
   rdValue.textContent = mult + 'x';
 }
 rdSlider.addEventListener('input', () => applyRenderScale(Number(rdSlider.value)));
+if (isCoarse) rdSlider.value = '2';   // phones/tablets: lighter draw distance
 applyRenderScale(Number(rdSlider.value));
 
 // --- multiplayer UI: lobby modal, status chip -----------------------------
