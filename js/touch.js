@@ -92,8 +92,9 @@ function build() {
   hornBtn.textContent = '📢';
   hornBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); if (hooks.horn) hooks.horn(); });
 
-  // Mute (top-left, clear of the help panel).
-  const muteBtn = el('button', 'tz-btn tz-mute', root);
+  // Mute + settings row (top-left, clear of the play area).
+  const topRow = el('div', 'tz-top', root);
+  const muteBtn = el('button', 'tz-btn tz-mute', topRow);
   muteBtn.textContent = hooks.isMuted && hooks.isMuted() ? '🔇' : '🔊';
   muteBtn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -101,8 +102,8 @@ function build() {
     muteBtn.textContent = hooks.isMuted && hooks.isMuted() ? '🔇' : '🔊';
   });
 
-  // Settings sheet (gear, under mute).
-  const gear = el('button', 'tz-btn tz-gear', root);
+  // Settings sheet (gear sits beside mute in the top row).
+  const gear = el('button', 'tz-btn tz-gear', topRow);
   gear.textContent = '⚙️';
   const sheet = el('div', 'tz-sheet', root);
   sheet.hidden = true;
