@@ -299,11 +299,13 @@ function mpSetStatus(arg) {
 }
 
 // --- lobby list: live servers, click-to-join ------------------------------
-let mpListCap = 0;          // server cap from the API, for the "x/10 live" label
+let mpListCap = 0;          // server cap from the API, for the "x/5 live" label
 let mpListTimer = 0;        // poll interval while the modal is open
 let mpListTick = 0;
 
 function mpTimeLeft(expiresAt) {
+  // Public rooms carry no expiry (null): never render a countdown for them.
+  if (!Number.isFinite(expiresAt)) return 'always';
   const s = Math.max(0, Math.round((expiresAt - Date.now()) / 1000));
   return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s left` : `${s}s left`;
 }
