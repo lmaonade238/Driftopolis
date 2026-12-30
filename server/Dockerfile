@@ -1,4 +1,4 @@
-# Driftropolis multiplayer server.
+# Driftopolis multiplayer server.
 # In the portfolio stack the nginx proxy serves the static game files itself,
 # so this image only needs server.js + its dependencies. The static handler
 # inside server.js is a standalone-dev fallback only.

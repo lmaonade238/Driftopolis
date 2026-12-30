@@ -1,4 +1,4 @@
-// Driftropolis multiplayer server.
+// Driftopolis multiplayer server.
 // Serves the static game AND hosts the WebSocket endpoint on the same port,
 // so a single process behind one tunnel route covers everything. In the
 // portfolio deployment nginx serves the static files itself and forwards
@@ -448,5 +448,5 @@ setInterval(() => {
 }, SWEEP_MS);
 
 server.listen(PORT, () => {
-  console.log(`Driftropolis server: http://localhost:${PORT} (websocket at /ws)`);
+  console.log(`Driftopolis server: http://localhost:${PORT} (websocket at /ws)`);
 });

@@ -1,4 +1,4 @@
-# Driftropolis — Endless-City Drift Racer
+# Driftopolis — Endless-City Drift Racer
 
 A browser-based 3D racing simulator set in an infinite, procedurally
 generated city. Drive, drift, and weave through AI traffic that actually
