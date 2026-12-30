@@ -293,7 +293,7 @@ function mpSetStatus(arg) {
   }
   const players = arg;                    // roster array after joining
   mpStatusEl.textContent =
-    `${net.room} · ${players.map((p) => p.name).join(', ')} (${players.length}/${MP_MAX_PLAYERS})`;
+    `${net.room} · ${players.map((p) => p.name).join(', ')} (${players.length}/${net.maxPlayers || MP_MAX_PLAYERS})`;
   mpStatusEl.hidden = false;
   mpLeaveBtn.hidden = false;
 }
@@ -323,7 +323,9 @@ async function mpRefreshList() {
     mpServersEl.appendChild(empty);
     return;
   }
-  mpListCount.textContent = `${servers.length}/${mpListCap || '?'} live`;
+  // The cap counts player-created servers; the standing Public one is extra.
+  const live = servers.filter((s) => !s.public).length;
+  mpListCount.textContent = `${live}/${mpListCap || '?'} live`;
   mpServersEl.innerHTML = '';
   if (servers.length === 0) {
     const empty = document.createElement('div');
@@ -338,17 +340,29 @@ async function mpRefreshList() {
     row.className = 'mpServerRow';
     const name = document.createElement('b');
     name.textContent = s.name;
+    row.append(name);
+    if (s.public) {
+      const badge = document.createElement('span');
+      badge.className = 'mpPublicBadge';
+      badge.textContent = 'Public';
+      row.append(badge);
+    }
     const meta = document.createElement('span');
     meta.className = 'mpServerMeta';
     meta.textContent = `${s.players}/${s.max}`;
     const time = document.createElement('span');
     time.className = 'mpServerTime';
-    time.dataset.expires = s.expiresAt;
-    time.textContent = mpTimeLeft(s.expiresAt);
-    row.append(name, meta, time);
+    if (s.public) {
+      time.textContent = 'always on';
+    } else {
+      time.dataset.expires = s.expiresAt;
+      time.textContent = mpTimeLeft(s.expiresAt);
+    }
+    row.append(meta, time);
     row.addEventListener('click', () => {
-      const user = mpUsername();
-      if (!user) return;
+      // Public rooms auto-name drivers — no username needed to join them.
+      const user = s.public ? null : mpUsername();
+      if (!s.public && !user) return;
       mpShowMsg(net.connected ? '' : 'Connecting to server…');
       net.join(s.name, user, mpColor);
     });
@@ -364,6 +378,7 @@ function mpStartPolling() {
   mpRefreshList();
   mpListTimer = setInterval(() => {
     for (const el of mpServersEl.querySelectorAll('.mpServerTime')) {
+      if (el.dataset.expires === undefined) continue; // public row: static label
       el.textContent = mpTimeLeft(Number(el.dataset.expires));
     }
     if (++mpListTick % 5 === 0) mpRefreshList();
