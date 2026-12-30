@@ -93,6 +93,8 @@ export class Speedometer {
     ctx.fillStyle = '#9aa4b5';
     ctx.font = '14px "Segoe UI", sans-serif';
     ctx.fillText(isKmh ? 'km/h' : 'mph', cx, cy + 68);
+  }
+}
 
 // Horizontal speed bar for touch devices (main.js swaps this in on coarse
 // pointers): fill width tracks speed, gear on the right, tap or U toggles
