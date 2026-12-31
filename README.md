@@ -72,13 +72,24 @@ hear is generated in code.
 
 ### HUD & camera
 - Speedometer (canvas-drawn) bottom-right with gear indicator; switch between
-  km/h and mph.
+  km/h and mph (press **U** or click the gauge). On touch devices, a horizontal
+  `SpeedBar` replaces the dial — tap it to switch units.
 - Chase camera that pulls back slightly with speed.
 - **Free look**: hold right mouse button and drag to orbit the camera around
   the car; two seconds after you let go, the view eases back to the chase camera.
 - Render-distance slider (1x–10x): scales fog, camera far plane, chunk radius,
   and simulated traffic/environment together.
 - A persistent sun square hangs in the eastern sky, visible at any render distance.
+
+### Mobile touch controls
+- Automatically enabled on coarse-pointer devices (or on first touch on hybrid
+  touchscreen laptops); desktop input is unchanged.
+- Dynamic virtual joystick (bottom-left capture zone; base appears where you
+  press) paired with **DRIFT** and horn buttons in the top-right corner.
+- Drag the top camera strip for free look (same 2 s snap-back as desktop).
+- Top-left mute button and settings sheet for **Drift mode** (hold or toggle),
+  **Mirror controls** (left-handed layout), **UI opacity**, **Render** distance,
+  and **Multiplayer**.
 
 ### Lighting
 - Always daytime, with dynamic lighting and soft shadows.
@@ -92,9 +103,14 @@ hear is generated in code.
 | **S / ArrowDown**        | Brake / reverse                             |
 | **A / D**                | Steer                                       |
 | **Space**                | Handbrake — hold + steer to drift           |
+| **U**                    | Toggle km/h &harr; mph                      |
 | **H**                    | Horn                                        |
 | **M**                    | Mute / unmute                               |
 | **Right-click-drag**     | Free look — snaps back 2 s after release    |
+
+On **touch / mobile** devices: drag the bottom-left zone to steer/throttle, hold
+**DRIFT** + steer to drift, drag the top strip for free look, tap the speed bar
+to switch units, and use the top-left buttons for mute and settings.
 
 ## Running it
 
@@ -165,7 +181,8 @@ js/car.js         Player car: arcade physics, gearbox, building collision
 js/traffic.js     AI cars: spawning, lane driving, light rules, collisions
 js/debris.js      Breakable props as free rigid bodies (tumble, bounce, impulses)
 js/net.js         Multiplayer client: lobby fetch, connect/reconnect, 30 Hz state stream, nameplates
-js/hud.js         Canvas speedometer
+js/hud.js         Canvas speedometer (desktop) and horizontal SpeedBar (mobile)
+js/touch.js       Touch controls: virtual joystick, drift/horn, free-look strip, settings sheet
 js/sound.js       Web Audio synthesis (engine, squeal, horn, shifts, impacts)
 js/textures.js    Procedural road/building textures
 js/ui.js          Toast notifications
