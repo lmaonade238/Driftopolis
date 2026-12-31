@@ -45,11 +45,15 @@ hear is generated in code.
   to jump straight in; no passwords, no room-name hunting.
 - Servers get **random two-word names** (e.g. `InformalCoconut`) from curated
   profanity-free word lists, unique among live servers.
-- Up to **6 players per server**, hard-capped at **10 live servers at once**
+- Up to **5 players per server**, hard-capped at **5 live servers at once**
   (creating when all slots are full tells you when the soonest one expires),
   every server **expires 15 minutes after creation**, and a server left with
   **no players for 30 seconds is deleted** so abandoned servers don't squat
   on the lobby (rejoining inside the window cancels the deletion).
+- A standing **Public server** is always in the lobby: it never expires,
+  seats **10 drivers**, and joining it when full shows an error. Public
+  drivers get **auto-generated names** (no username input) but can still pick
+  their car color.
 - Each player types **any username** (unique per server, shown on a nameplate
   floating above their car) and picks a car color.
 - Client-authoritative networking: each client streams its car state at 30 Hz;

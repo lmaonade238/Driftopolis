@@ -285,6 +285,15 @@ html, body {
 .mpServerRow b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mpServerMeta { color: #9aa4b5; font-size: 12px; }
 .mpServerTime { color: #ffd166; font-size: 12px; white-space: nowrap; }
+.mpPublicBadge {
+  color: #7ee8ac;
+  background: rgba(126, 232, 172, 0.14);
+  border: 1px solid rgba(126, 232, 172, 0.35);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
 .mpServerEmpty {
   padding: 12px 10px;
   border-radius: 8px;
@@ -351,3 +360,183 @@ html, body {
   color: #9aa4b5;
 }
 #mpMsg.err { color: #ff7b72; }
+
+/* ---- touch controls (injected by js/touch.js on coarse pointers) ---- */
+body.touch-ui #help,
+body.touch-ui #speedo { display: none; }
+
+#touch {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  opacity: var(--tz-opacity, 1);
+}
+/* #touch stays pointer-events:none so canvas free-look drags pass through;
+   every interactive cluster re-enables hits explicitly. */
+.tz-buttons, .tz-top, .tz-sheet { pointer-events: auto; }
+.tz-zone { position: absolute; pointer-events: none; }
+.tz-cam { top: 0; left: 0; right: 0; height: 40%; pointer-events: auto; }
+.tz-stick {
+  left: 0; bottom: 0;
+  width: 50%; height: 55%;
+  pointer-events: auto;
+  touch-action: none;
+}
+body.touch-ui.mirror .tz-stick { left: auto; right: 0; }
+
+.tz-stick-base {
+  position: absolute;
+  width: 130px; height: 130px;
+  margin: -65px 0 0 -65px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  display: none;
+}
+.tz-stick-base.on { display: block; }
+.tz-stick-knob {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 56px; height: 56px;
+  margin: -28px 0 0 -28px;
+  border-radius: 50%;
+  background: rgba(255, 209, 102, 0.9);
+  box-shadow: 0 0 12px rgba(255, 209, 102, 0.55);
+}
+
+.tz-buttons {
+  position: absolute;
+  right: calc(18px + env(safe-area-inset-right));
+  top: calc(14px + env(safe-area-inset-top));
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+}
+body.touch-ui.mirror .tz-buttons {
+  right: auto;
+  left: calc(18px + env(safe-area-inset-left));
+}
+.tz-btn {
+  width: 84px; height: 84px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(16, 22, 34, 0.72);
+  color: #eef3fb;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.tz-btn.tz-horn { width: 62px; height: 62px; font-size: 22px; }
+.tz-btn.tz-glide.held {
+  background: rgba(255, 209, 102, 0.85);
+  border-color: #ffd166;
+  color: #141824;
+}
+
+.tz-top {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top));
+  left: calc(12px + env(safe-area-inset-left));
+  display: flex;
+  gap: 10px;
+}
+body.touch-ui.mirror .tz-top {
+  left: auto;
+  right: calc(12px + env(safe-area-inset-right));
+}
+.tz-icon {
+  width: 44px; height: 44px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(16, 22, 34, 0.6);
+  color: #eef3fb;
+  font-size: 18px;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tz-sheet {
+  position: absolute;
+  left: 50%;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(320px, 86vw);
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: rgba(12, 17, 27, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #eef3fb;
+  pointer-events: auto;
+}
+.tz-sheet[hidden] { display: none; }
+.tz-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 14px;
+}
+.tz-row:last-child { border-bottom: none; }
+.tz-row-label { color: #aab6c8; }
+.tz-seg { display: flex; gap: 6px; }
+.tz-seg-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: transparent;
+  color: #eef3fb;
+  font-size: 13px;
+}
+.tz-seg-btn.on { background: #ffd166; border-color: #ffd166; color: #141824; }
+.tz-toggle {
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: transparent;
+  color: #eef3fb;
+  font-size: 13px;
+}
+.tz-toggle.on { background: #7ee8a2; border-color: #7ee8a2; color: #141824; }
+.tz-range { width: 120px; accent-color: #ffd166; }
+.tz-range-wrap { display: flex; align-items: center; gap: 8px; }
+.tz-range-val { color: #ffd166; font-size: 12px; min-width: 26px; text-align: right; }
+
+/* ---- Speed bar HUD (touch devices) ---- */
+#speedbar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  height: 34px;
+  display: none;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-radius: 17px;
+  background: rgba(12, 16, 24, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #eef3fb;
+  font: 600 14px "Segoe UI", sans-serif;
+  pointer-events: auto;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+body.touch-ui #speedbar { display: flex; }
+.sbFill {
+  position: absolute;
+  left: 12px;
+  top: 6px;
+  bottom: 6px;
+  width: 0%;
+  max-width: calc(100% - 24px);
+  border-radius: 11px;
+  background: linear-gradient(90deg, rgba(127, 209, 255, 0.55), rgba(255, 209, 102, 0.75));
+  transition: width 0.12s linear;
+}
+.sbText { position: relative; margin-left: auto; white-space: nowrap; }

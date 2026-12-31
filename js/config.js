@@ -70,7 +70,7 @@ export const DEBRIS_MAX = 120;              // free bodies kept alive (oldest cu
 export const DEBRIS_KEEP_DIST = 240;        // bodies farther than this are culled
 
 // --- multiplayer ---
-export const MP_MAX_PLAYERS = 6;
+export const MP_MAX_PLAYERS = 5;               // status text shows this when the room max is unknown
 export const MP_SEND_HZ = 30;               // local car state broadcast rate
 export const MP_INTERP_LAG = 0.15;          // remote-car interpolation buffer (s)
 export const MP_EXTRAP_MAX = 0.25;          // max dead-reckoning time while packets stall (s)

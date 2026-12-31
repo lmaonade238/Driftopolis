@@ -9,8 +9,10 @@
 // (name, player count, time left) and clients click one to join. New servers
 // get a randomly generated two-word name; each server expires ROOM_TTL_MS
 // after creation, and one left empty for EMPTY_GRACE_MS is deleted sooner,
-// so the roster keeps turning over. Car states are
-// validated/clamped server-side and relayed to room members.
+// so the roster keeps turning over. A standing "Public" server is always
+// listed: it never expires, takes PUBLIC_MAX_PLAYERS drivers, and every
+// driver gets an auto-generated name (they may only pick a car color).
+// Car states are validated/clamped server-side and relayed to room members.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -49,7 +51,12 @@ const server = http.createServer((req, res) => {
     const list = [...rooms.values()]
       .filter((r) => now < r.expiresAt)
       .sort((a, b) => a.expiresAt - b.expiresAt)
-      .map((r) => ({ name: r.name, players: r.players.size, max: MAX_PLAYERS, expiresAt: r.expiresAt }));
+      .map((r) => ({ name: r.name, players: r.players.size, max: r.max, expiresAt: r.expiresAt, public: false }));
+    // The standing Public server is always listed (no expiry, own player cap).
+    list.unshift({
+      name: PUBLIC_ROOM.name, public: true,
+      players: PUBLIC_ROOM.players.size, max: PUBLIC_ROOM.max, expiresAt: null,
+    });
     const body = JSON.stringify({ servers: list, count: list.length, cap: MAX_ROOMS, ttlMs: ROOM_TTL_MS, now });
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
@@ -80,9 +87,10 @@ const server = http.createServer((req, res) => {
 });
 
 // ---------------------------------------------------------------- rooms
-const MAX_PLAYERS = 6;
-const MAX_ROOMS = 10;            // hard cap on live servers (the lobby lists all of them)
-// Every server expires this long after creation so the 10 slots keep turning
+const MAX_PLAYERS = 5;            // player cap on player-created servers
+const MAX_ROOMS = 5;              // hard cap on live player-created servers (lobby lists them)
+const PUBLIC_MAX_PLAYERS = 10;    // the standing Public server seats more drivers
+// Every server expires this long after creation so the 5 slots keep turning
 // over. Overridable via env for tests; production default is 15 minutes.
 const ROOM_TTL_MS = Number(process.env.DRIFT_ROOM_TTL_MS) > 0
   ? Number(process.env.DRIFT_ROOM_TTL_MS)
@@ -116,8 +124,25 @@ const NAME_NOUN = [
   'Walnut', 'Yarrow', 'Breeze', 'Cobble', 'Delta', 'Frost', 'Garnet',
 ];
 
-const rooms = new Map(); // lowerName -> { name, createdAt, expiresAt, players: Map<id, {ws, name, color}> }
+const rooms = new Map(); // lowerName -> { name, key, createdAt, expiresAt, max, players: Map<id, {ws, name, color}> } (player-created servers only)
 let nextId = 1;
+
+// The standing Public server: always listed, never expires, no empty cleanup.
+// Drivers join it with auto-generated names; the client may only pick a color.
+const PUBLIC_ROOM = {
+  name: 'Public', key: 'public', public: true,
+  createdAt: Date.now(), expiresAt: Infinity,
+  max: PUBLIC_MAX_PLAYERS, players: new Map(),
+};
+
+// Resolve a join target: the Public server or a live player-created one.
+function findRoom(name) {
+  if (typeof name !== 'string') return null;
+  const key = name.toLowerCase();
+  if (key === PUBLIC_ROOM.key) return PUBLIC_ROOM;
+  const room = rooms.get(key);
+  return room && Date.now() < room.expiresAt ? room : null;
+}
 
 // Remove a server from the registry, cancelling any pending empty-cleanup timer.
 function removeRoom(key) {
@@ -152,6 +177,22 @@ function makeServerName() {
   return null;
 }
 
+// Auto driver name for the Public server: adjective + noun from the same
+// word lists, with a numeric suffix when taken so names stay unique in-room.
+function makePublicName(room) {
+  const taken = new Set([...room.players.values()].map((p) => p.name));
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const base = NAME_ADJ[(Math.random() * NAME_ADJ.length) | 0]
+      + NAME_NOUN[(Math.random() * NAME_NOUN.length) | 0];
+    if (!taken.has(base)) return base;
+    for (let n = 2; n < 100; n++) {
+      const candidate = base + n;
+      if (!taken.has(candidate)) return candidate;
+    }
+  }
+  return null; // room is effectively packed
+}
+
 // Usernames are free-form (any name the player types): trimmed, 1-24 chars,
 // no control characters. Returns null when invalid.
 function cleanUsername(u) {
@@ -183,10 +224,8 @@ function pickColor(room, wanted) {
 
 // Join a listed server by its (generated) name — no password, the lobby list
 // is the directory. Returns true on success.
-function joinRoom(ws, name, username, color) {
-  const key = name.toLowerCase();
-  const room = rooms.get(key);
-  if (!room || room.players.size >= MAX_PLAYERS) {
+function joinRoom(ws, room, username, color) {
+  if (!room || room.players.size >= room.max) {
     fail(ws, 'That server is gone or full — refresh the list.');
     return false;
   }
@@ -199,14 +238,15 @@ function joinRoom(ws, name, username, color) {
 
   const id = nextId++;
   color = pickColor(room, color);
-  ws.roomKey = key;
+  ws.room = room;
+  ws.roomKey = room.key;
   ws.playerId = id;
   room.players.set(id, { ws, id, name: username, color });
   // Somebody is here — cancel any pending empty-cleanup deletion.
   if (room.emptyTimer) { clearTimeout(room.emptyTimer); room.emptyTimer = null; }
 
-  send(ws, { t: 'joined', id, room: room.name, players: rosterOf(room), maxPlayers: MAX_PLAYERS, expiresAt: room.expiresAt });
-  broadcast(key, { t: 'playerJoined', id, name: username, color, players: rosterOf(room) }, id);
+  send(ws, { t: 'joined', id, room: room.name, players: rosterOf(room), maxPlayers: room.max, expiresAt: room.expiresAt });
+  broadcast(room, { t: 'playerJoined', id, name: username, color, players: rosterOf(room) }, id);
   return true;
 }
 
@@ -217,33 +257,33 @@ function createRoom(ws, username, color) {
   if (!name) return false;
   const key = name.toLowerCase();
   const now = Date.now();
-  const room = { name, createdAt: now, expiresAt: now + ROOM_TTL_MS, players: new Map() };
+  const room = { name, key, createdAt: now, expiresAt: now + ROOM_TTL_MS, max: MAX_PLAYERS, players: new Map() };
   rooms.set(key, room);
-  const ok = joinRoom(ws, name, username, color);
+  const ok = joinRoom(ws, room, username, color);
   if (!ok) removeRoom(key); // keep the map clean on any join failure
   return ok;
 }
 
 function leaveRoom(ws) {
-  const key = ws.roomKey;
-  if (!key) return;
-  const room = rooms.get(key);
+  const room = ws.room;
+  if (!room) return;
   const id = ws.playerId;
+  ws.room = null;
+  ws.room = null;
   ws.roomKey = null;
   ws.playerId = null;
-  if (!room) return;
   room.players.delete(id);
   if (room.players.size === 0) {
-    // Nobody left: keep the server listed for a short grace window (the player
-    // may rejoin), then delete it so abandoned servers free up lobby slots.
-    scheduleEmptyCleanup(key, room);
+    // Player-created servers get a short grace window (the player may rejoin),
+    // then are deleted so abandoned servers free up lobby slots. The standing
+    // Public server never cleans up — it lives for the process lifetime.
+    if (!room.public) scheduleEmptyCleanup(room.key, room);
   } else {
-    broadcast(key, { t: 'playerLeft', id, players: rosterOf(room) });
+    broadcast(room, { t: 'playerLeft', id, players: rosterOf(room) });
   }
 }
 
-function broadcast(roomKey, obj, exceptId) {
-  const room = rooms.get(roomKey);
+function broadcast(room, obj, exceptId) {
   if (!room) return;
   const data = JSON.stringify(obj);
   for (const [id, p] of room.players) {
@@ -283,17 +323,27 @@ function handle(ws, msg) {
       if (typeof msg.name !== 'string' || !ROOM_RE.test(msg.name)) {
         return fail(ws, 'That server is gone — refresh the list.');
       }
+      const room = findRoom(msg.name);
+      if (!room) return fail(ws, 'That server is gone or full - refresh the list.');
+      if (room.public) {
+        if (room.players.size >= room.max) return fail(ws, 'Public server is full - try again in a moment.');
+        const name = makePublicName(room);
+        if (!name) return fail(ws, 'Public server is full - try again in a moment.');
+        if (joinRoom(ws, room, name, msg.color)) ws.joinFails = 0;
+        else noteJoinFail(ws);
+        return;
+      }
       const username = cleanUsername(msg.username);
       if (!username) return fail(ws, 'Pick a username first (1-24 characters).');
-      if (joinRoom(ws, msg.name, username, msg.color)) ws.joinFails = 0;
+      if (joinRoom(ws, room, username, msg.color)) ws.joinFails = 0;
       else noteJoinFail(ws);
       return;
     }
     case 'state': {
-      if (!ws.roomKey) return;
+      if (!ws.room) return;
       // Clamp everything: clients are untrusted. Sender is excluded — it
       // already knows its own position.
-      broadcast(ws.roomKey, {
+      broadcast(ws.room, {
         t: 'state', id: ws.playerId,
         x: num(msg.x, -1e6, 1e6), z: num(msg.z, -1e6, 1e6),
         h: num(msg.h, -1e4, 1e4), sp: num(msg.sp, 0, 120),
@@ -302,9 +352,9 @@ function handle(ws, msg) {
     }
     case 'prop': {
       // A member smashed a tree/traffic light — relay so others see it break.
-      if (!ws.roomKey) return;
+      if (!ws.room) return;
       if (msg.kind !== 'tree' && msg.kind !== 'light') return;
-      broadcast(ws.roomKey, {
+      broadcast(ws.room, {
         t: 'prop',
         x: num(msg.x, -1e6, 1e6), z: num(msg.z, -1e6, 1e6),
         kind: msg.kind,
@@ -387,6 +437,7 @@ const wss = new WebSocketServer({
 
 wss.on('connection', (ws, req) => {
   req._mpClaim?.(); // upgrade completed: ws owns the per-IP slot now
+  ws.room = null;
   ws.roomKey = null;
   ws.playerId = null;
   ws.alive = true;

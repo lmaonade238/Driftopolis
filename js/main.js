@@ -4,15 +4,18 @@ import {
   SUN_DIR, SKY_COLOR, FOG_NEAR, FOG_FAR, CAM_FAR,
   SUN_SQUARE_DIST, SUN_SQUARE_SIZE, SUN_SQUARE_COLOR, SUN_SQUARE_ELEV_DEG,
   MP_MAX_PLAYERS, PLAYER_COLORS,
-} from './config.js';
-import { World } from './world.js';
-import { PlayerCar } from './car.js';
-import { Traffic } from './traffic.js';
-import { DebrisField } from './debris.js';
-import { Net, fetchServerList } from './net.js';
-import { Speedometer } from './hud.js';
-import { toast } from './ui.js';
-import * as sound from './sound.js';
+} from './config.js?v=8';
+import { World } from './world.js?v=8';
+import { PlayerCar } from './car.js?v=8';
+import { Traffic } from './traffic.js?v=8';
+import { DebrisField } from './debris.js?v=8';
+import { Net, fetchServerList } from './net.js?v=8';
+import { Speedometer, SpeedBar } from './hud.js?v=8';
+import { toast } from './ui.js?v=8';
+import * as sound from './sound.js?v=8';
+import { initTouch, inputState } from './touch.js?v=8';
+
+const isCoarse = window.matchMedia('(pointer: coarse)').matches;
 
 // --- renderer -------------------------------------------------------------
 const canvas = document.getElementById('game');
@@ -69,7 +72,9 @@ scene.add(sunSquare);
 const world = new World(scene);
 const car = new PlayerCar(scene);
 const traffic = new Traffic(scene);
-const speedo = new Speedometer(document.getElementById('speedoCanvas'));
+const speedo = isCoarse
+  ? new SpeedBar(document.getElementById('hud'))
+  : new Speedometer(document.getElementById('speedoCanvas'));
 
 // Breakable props (trees, traffic lights) + multiplayer. Both are optional:
 // debris runs solo, net degrades to singleplayer when the socket is absent.
@@ -158,13 +163,15 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 window.addEventListener('pointerdown', () => { sound.initAudio(); sound.resume(); });
 
+// Virtual joystick + GLIDE feed the same input shape the keyboard produces.
 function readInput() {
+  const t = inputState();
   return {
-    up: !!(keys.KeyW || keys.ArrowUp),
-    down: !!(keys.KeyS || keys.ArrowDown),
-    left: !!(keys.KeyA || keys.ArrowLeft),
-    right: !!(keys.KeyD || keys.ArrowRight),
-    hb: !!keys.Space,
+    up: !!(keys.KeyW || keys.ArrowUp) || t.steerY < -0.3,
+    down: !!(keys.KeyS || keys.ArrowDown) || t.steerY > 0.35,
+    left: !!(keys.KeyA || keys.ArrowLeft) || t.steerX < -0.3,
+    right: !!(keys.KeyD || keys.ArrowRight) || t.steerX > 0.3,
+    hb: !!keys.Space || t.glide,
   };
 }
 
@@ -264,7 +271,35 @@ function applyRenderScale(mult) {
   rdValue.textContent = mult + 'x';
 }
 rdSlider.addEventListener('input', () => applyRenderScale(Number(rdSlider.value)));
+if (isCoarse) rdSlider.value = '2';   // phones/tablets: lighter draw distance
 applyRenderScale(Number(rdSlider.value));
+
+// --- Touch controls (coarse-pointer devices): the joystick and GLIDE button feed
+// the same input shape as the keyboard, the camera strip reuses free-look, and
+// the settings sheet covers horn / mute / render distance. Desktop never builds
+// the UI — initTouch no-ops until a real touch arrives on hybrid devices.
+// NOTE: must run after rdSlider exists — on coarse pointers build() is immediate
+// and its render-control row reads rdSlider; a TDZ throw here kills the module
+// (black canvas on phones).
+initTouch({
+  look: {
+    begin(px, py) { fl.active = true; fl.releaseAt = -1; fl.px = px; fl.py = py; },
+    move(dx, dy) {
+      fl.yaw += dx * 0.006;
+      fl.pitch = Math.max(0.06 - BASE_EL, Math.min(0.9, fl.pitch + dy * 0.005));
+    },
+    end() { fl.active = false; fl.releaseAt = performance.now() / 1000 + 2; },
+  },
+  horn() { sound.horn(0.3, 0.35); },
+  isMuted: () => sound.isMuted(),
+  toggleMute() {
+    sound.setMuted(!sound.isMuted());
+    toast(sound.isMuted() ? 'Sound: off' : 'Sound: on');
+  },
+  getRenderScale: () => Number(rdSlider.value),
+  setRenderScale(v) { rdSlider.value = String(v); applyRenderScale(Number(v)); },
+  openMultiplayer() { document.getElementById('mpBtn').click(); },
+});
 
 // --- multiplayer UI: lobby modal, status chip -----------------------------
 const mpModal = document.getElementById('mpModal');
@@ -293,17 +328,19 @@ function mpSetStatus(arg) {
   }
   const players = arg;                    // roster array after joining
   mpStatusEl.textContent =
-    `${net.room} · ${players.map((p) => p.name).join(', ')} (${players.length}/${MP_MAX_PLAYERS})`;
+    `${net.room} · ${players.map((p) => p.name).join(', ')} (${players.length}/${net.maxPlayers || MP_MAX_PLAYERS})`;
   mpStatusEl.hidden = false;
   mpLeaveBtn.hidden = false;
 }
 
 // --- lobby list: live servers, click-to-join ------------------------------
-let mpListCap = 0;          // server cap from the API, for the "x/10 live" label
+let mpListCap = 0;          // server cap from the API, for the "x/5 live" label
 let mpListTimer = 0;        // poll interval while the modal is open
 let mpListTick = 0;
 
 function mpTimeLeft(expiresAt) {
+  // Public rooms carry no expiry (null): never render a countdown for them.
+  if (!Number.isFinite(expiresAt)) return 'always';
   const s = Math.max(0, Math.round((expiresAt - Date.now()) / 1000));
   return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s left` : `${s}s left`;
 }
@@ -323,7 +360,9 @@ async function mpRefreshList() {
     mpServersEl.appendChild(empty);
     return;
   }
-  mpListCount.textContent = `${servers.length}/${mpListCap || '?'} live`;
+  // The cap counts player-created servers; the standing Public one is extra.
+  const live = servers.filter((s) => !s.public).length;
+  mpListCount.textContent = `${live}/${mpListCap || '?'} live`;
   mpServersEl.innerHTML = '';
   if (servers.length === 0) {
     const empty = document.createElement('div');
@@ -338,17 +377,29 @@ async function mpRefreshList() {
     row.className = 'mpServerRow';
     const name = document.createElement('b');
     name.textContent = s.name;
+    row.append(name);
+    if (s.public) {
+      const badge = document.createElement('span');
+      badge.className = 'mpPublicBadge';
+      badge.textContent = 'Public';
+      row.append(badge);
+    }
     const meta = document.createElement('span');
     meta.className = 'mpServerMeta';
     meta.textContent = `${s.players}/${s.max}`;
     const time = document.createElement('span');
     time.className = 'mpServerTime';
-    time.dataset.expires = s.expiresAt;
-    time.textContent = mpTimeLeft(s.expiresAt);
-    row.append(name, meta, time);
+    if (s.public) {
+      time.textContent = 'always on';
+    } else {
+      time.dataset.expires = s.expiresAt;
+      time.textContent = mpTimeLeft(s.expiresAt);
+    }
+    row.append(meta, time);
     row.addEventListener('click', () => {
-      const user = mpUsername();
-      if (!user) return;
+      // Public rooms auto-name drivers — no username needed to join them.
+      const user = s.public ? null : mpUsername();
+      if (!s.public && !user) return;
       mpShowMsg(net.connected ? '' : 'Connecting to server…');
       net.join(s.name, user, mpColor);
     });
@@ -364,6 +415,7 @@ function mpStartPolling() {
   mpRefreshList();
   mpListTimer = setInterval(() => {
     for (const el of mpServersEl.querySelectorAll('.mpServerTime')) {
+      if (el.dataset.expires === undefined) continue; // public row: static label
       el.textContent = mpTimeLeft(Number(el.dataset.expires));
     }
     if (++mpListTick % 5 === 0) mpRefreshList();

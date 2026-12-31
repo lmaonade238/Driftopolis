@@ -40,6 +40,7 @@ export class Net {
     this.ws = null;
     this.id = null;
     this.room = null;
+    this.maxPlayers = 0;      // room cap from the server's joined message
     this.cars = new Map();     // id -> { mesh, buf: [{t,x,z,h}], last, shown, vx, vz, omega }
     this.sendAcc = 0;
     this.connected = false;
@@ -131,8 +132,10 @@ export class Net {
     this._request('create');
   }
 
+  // Public rooms are joined WITHOUT a username — the server generates one.
+  // Pass null for username to omit the field entirely.
   join(name, username, color) {
-    this.creds = { name, username, color };
+    this.creds = { name, username: username || undefined, color };
     this._request('join');
   }
 
@@ -164,6 +167,7 @@ export class Net {
       case 'joined':
         this.id = m.id;
         this.room = m.room;
+        this.maxPlayers = m.maxPlayers || this.maxPlayers;
         // Pin the (server-generated) name into the creds so a dropped socket
         // re-joins THIS server instead of spawning a fresh one.
         if (this.creds) this.creds.name = m.room;
